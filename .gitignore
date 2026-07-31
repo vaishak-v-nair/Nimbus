@@ -7,3 +7,9 @@ models/
 *.bin
 logs/
 .uv/
+
+# PRAXIS: your personal hooks — never commit these onto teammates
+.claude/settings.local.json
+
+# PRAXIS local memory (may contain project details — commit only after review)
+.praxis/
