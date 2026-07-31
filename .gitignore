@@ -7,9 +7,14 @@ models/
 *.bin
 logs/
 .uv/
+.obsidian/
 
 # PRAXIS: your personal hooks — never commit these onto teammates
 .claude/settings.local.json
 
 # PRAXIS local memory (may contain project details — commit only after review)
 .praxis/
+
+# Obsidian vault: private session history and design memory.
+# Lives inside the repo for convenience; must NEVER publish when Nimbus goes open source.
+Nimbus Intelligence/
