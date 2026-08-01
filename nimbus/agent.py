@@ -20,6 +20,7 @@ is not an assistant you keep.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from datetime import datetime
 from dataclasses import dataclass, field
@@ -29,6 +30,8 @@ from .compress import count_tokens, trim_history
 from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
+
+log = logging.getLogger("nimbus.agent")
 
 # Tool results that are Class L (design doc, component 6): note bodies, reminders, file
 # paths. These never re-enter a hosted prompt; the agent stops and answers locally.
@@ -356,6 +359,29 @@ class Agent:
     )
 
     def _classify_wants_action(self, text: str) -> bool:
+        """Ask the local model whether this utterance wants an action.
+
+        WHEN THIS CANNOT RUN IT ANSWERS YES, and that reversal is the whole point.
+
+        It used to return False on any failure, with a comment saying an outage must
+        not block a turn. But False is not neutral - it is the answer "this person
+        wants nothing done", asserted with total confidence by a component that just
+        admitted it cannot think. The local model was not installed AT ALL for an
+        unknown stretch of this build, so every utterance the regex missed was quietly
+        classified as small talk. Action recall on the broad corpus was 7.5%.
+
+        The two failures are not equal in cost. Wrongly attaching tools sends schemas
+        the model is free to ignore - measured on 100 utterances, that produced ZERO
+        intrusive actions, because a model handed a reminder tool and asked how its
+        day is going simply does not call it. Wrongly withholding them makes the
+        request impossible to fulfil no matter how good the model is, and the person
+        hears cheerful chat instead of the thing they asked for. Tokens are the price
+        of one mistake; the product is the price of the other.
+
+        So an outage now degrades toward CAPABLE. It also stops being invisible:
+        silence here is what let a missing model masquerade as a prompt problem
+        through several days of prompt edits that could never have fixed it.
+        """
         for provider in self.router.models.get("tiers", {}).get("local", []):
             if not self.router.available(provider):
                 continue
@@ -367,9 +393,12 @@ class Agent:
                               {"role": "user", "content": text}],
                 )
                 return "ACTION" in (r.choices[0].message.content or "").upper()
-            except Exception:  # noqa: BLE001 - a classifier outage must not block a turn
-                return False
-        return False
+            except Exception as e:  # noqa: BLE001
+                log.warning("action classifier unavailable (%s: %s) - attaching tools "
+                            "anyway; recall matters more than tokens", provider, e)
+                return True
+        log.warning("no local classifier reachable - attaching tools on every turn")
+        return True
 
     def _memory_shortcircuit(self, name: str, args: dict) -> str | None:
         """Refuse to search the world for something we already know about this person.
