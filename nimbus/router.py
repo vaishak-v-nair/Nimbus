@@ -18,18 +18,22 @@ Groq, NVIDIA NIM, OpenRouter, Mistral and local Ollama alike.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import httpx
 import yaml
 from dotenv import load_dotenv
 
 from .compress import compress_messages, count_tokens
 from .ledger import Ledger
 from .tasks import Task, classify
+
+log = logging.getLogger("nimbus.router")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +45,8 @@ KEY_VARS = {
     "google_ai_studio": "GOOGLE_AI_STUDIO_KEY",
     "openrouter": "OPENROUTER_KEY",
     "mistral": "MISTRAL_API_KEY",
-    "ollama_local": None,  # local server, no key
+    "ollama_local": None,      # local server, no key
+    "ollama_cloud": "OLLAMA_API_KEY",   # the HOSTED service - different thing, needs one
 }
 
 
@@ -82,13 +87,57 @@ class Router:
     # ---------- provider plumbing ----------
 
     def key_for(self, provider: str) -> str | None:
-        var = KEY_VARS.get(provider)
+        # `.get()` returns None both for "keyless by design" and "provider I forgot to
+        # list", and those must not mean the same thing - the second one would report a
+        # provider as available and then send requests with no credentials. Membership
+        # is checked first so only a DECLARED None means keyless.
+        if provider not in KEY_VARS:
+            log.warning("provider %s is not in KEY_VARS - treating as unavailable", provider)
+            return None
+        var = KEY_VARS[provider]
         if var is None:
-            return "local"  # ollama needs no key; sentinel keeps the checks uniform
+            return "local"  # local ollama needs no key; sentinel keeps the checks uniform
         return os.environ.get(var) or None
 
     def available(self, provider: str) -> bool:
         return self.key_for(provider) is not None
+
+    def warm_local(self) -> None:
+        """Pin the local model in VRAM so it is never cold on the critical path.
+
+        Ollama unloads a model after five idle minutes. Measured on this machine:
+        a warm classifier call is ~3s, a cold one is 17,113ms - and the classifier
+        runs on EVERY turn, before Nimbus decides whether to act. So any conversation
+        with a five-minute gap in it, which is to say any real conversation, pays
+        seventeen seconds of silence for the privilege of asking what time it is.
+
+        keep_alive=-1 holds it resident. This is a startup step rather than a note in
+        a README because the last thing that depended on someone remembering to run a
+        command by hand was the local model itself, and it was missing for days.
+
+        Fire-and-forget: it runs in a thread and swallows its errors. A warm-up that
+        can delay or break startup is worse than a cold model.
+        """
+        import threading
+
+        def _pin() -> None:
+            for provider in self.models.get("tiers", {}).get("local", []):
+                model = self.caps["providers"][provider].get("pinned_model")
+                base = self.caps["providers"][provider]["base_url"]
+                if not model:
+                    continue
+                try:
+                    # The native /api/chat endpoint, not the OpenAI-compatible one:
+                    # keep_alive is an Ollama concept and the compatible layer drops it.
+                    httpx.post(base.rstrip("/").removesuffix("/v1") + "/api/chat",
+                               json={"model": model, "keep_alive": -1, "stream": False,
+                                     "messages": [{"role": "user", "content": "hi"}],
+                                     "options": {"num_predict": 1}},
+                               timeout=120)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("could not pin %s/%s: %s", provider, model, e)
+
+        threading.Thread(target=_pin, daemon=True).start()
 
     def _forbidden(self, model: str) -> bool:
         """Block proprietary models proxied through a free provider. NIM's catalog

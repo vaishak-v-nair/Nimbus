@@ -145,6 +145,9 @@ class Agent:
         from .memory import Memory
 
         self.router = router or Router()
+        # Starts a background thread that pins the local model in VRAM. The classifier
+        # runs before every turn, and a cold local model costs 17s against ~3s warm.
+        self.router.warm_local()
         self.executor = executor or Executor()
         # Two prompts from one string, split on an explicit marker.
         self.system = system.replace(TOOL_MARKER + "\n", "").replace(TOOL_MARKER, "")

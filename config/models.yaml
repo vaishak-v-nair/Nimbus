@@ -31,7 +31,7 @@ forbidden_prefixes: ["~"]      # proprietary models proxied through NIM: never, 
 
 tiers:
   fast:   [groq]
-  deep:   [nvidia_nim, openrouter, google_ai_studio, mistral]
+  deep:   [nvidia_nim, ollama_cloud, openrouter, google_ai_studio, mistral]
   local:  [ollama_local]
 
 routes:
@@ -40,7 +40,7 @@ routes:
   chat:
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: groq,         model: llama-3.1-8b-instant}
-    - {provider: openrouter,   model: openrouter/free}
+    - {provider: ollama_cloud, model: gemma4:31b}
     - {provider: ollama_local, model: qwen2.5:3b}
 
   # Actions. Ranked by MEASURED tool-calling speed, not by parameter count. The 8B is
@@ -51,7 +51,8 @@ routes:
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
     - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
-    - {provider: openrouter,   model: inclusionai/ling-3.0-flash:free}
+    - {provider: ollama_cloud, model: gemma4:31b}
+    - {provider: ollama_cloud, model: gpt-oss:20b}
     - {provider: ollama_local, model: qwen2.5:3b}
 
   # Depth. Reasoning models that ALSO call tools, so a hard question can still act.
@@ -59,7 +60,7 @@ routes:
   reason:
     - {provider: nvidia_nim,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
     - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
-    - {provider: openrouter,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free}
+    - {provider: ollama_cloud, model: gpt-oss:120b}
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: ollama_local, model: qwen2.5:3b}
 
@@ -67,7 +68,8 @@ routes:
   # from Poolside and answered in 560ms.
   code:
     - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
-    - {provider: openrouter,   model: openai/gpt-oss-20b:free}
+    - {provider: ollama_cloud, model: gpt-oss:120b}
+    - {provider: ollama_cloud, model: gpt-oss:20b}
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: ollama_local, model: qwen2.5:3b}
 
@@ -75,7 +77,7 @@ routes:
   summarize:
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: groq,         model: llama-3.1-8b-instant}
-    - {provider: openrouter,   model: google/gemma-4-26b-a4b-it:free}
+    - {provider: ollama_cloud, model: gemma4:31b}
     - {provider: ollama_local, model: qwen2.5:3b}
 
 # Every task class now has candidates on THREE independent providers plus a local floor.
