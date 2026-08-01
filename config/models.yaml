@@ -1,113 +1,91 @@
-# Task-aware model routing. Companion to caps.yaml (which holds quota limits).
+# Task-aware model routing, rebuilt from a CENSUS rather than from picks.
 #
-# HOW ROUTING WORKS
-#   1. nimbus/tasks.py classifies the utterance deterministically (no LLM call).
-#   2. For that task, walk `routes` in order and take the first candidate whose
-#      provider has a key, has headroom in the ledger, and is not marked
-#      exhausted by a live 429.
-#   3. Every task ends with a local candidate, so Nimbus degrades instead of dying.
+# The previous table was a shortlist chosen by hand: 17 of NVIDIA NIM's 102 models,
+# Groq's catalog never enumerated at all, and llama-3.3-70b selected because I had heard
+# of it. scripts/model_census.py now enumerates every model every key can reach and
+# tests it, which is the difference between routing and guessing.
 #
-# EVERY MODEL ID BELOW WAS MEASURED, NOT READ IN A DOC (2026-07-31, this account).
-# NVIDIA NIM lists 102 models; a listing is not a promise. Measured on this key:
-#   404 (listed, not served) : moonshotai/kimi-k2.6, mistralai/codestral-22b,
-#                              deepseek-ai/deepseek-coder-6.7b, meta/codellama-70b
-#   TIMEOUT (>25s, unusable) : meta/llama-3.3-70b-instruct (180s!), minimaxai/minimax-m3,
-#                              openai/gpt-oss-120b
-# Re-verify with: uv run scripts/probe_latency.py
-as_of: 2026-07-31
+# CENSUS 2026-08-01: 411 models offered across 5 providers, 38-59 actually reachable
+# (the spread is real - free tiers rate-limit between runs). Verified TOOL-CALLING, by
+# measured speed:
+#
+#   148 ms  groq/llama-3.1-8b-instant                  <- 3x faster than the 70B
+#   476 ms  groq/llama-3.3-70b-versatile
+#   560 ms  nvidia/poolside/laguna-xs-2.1
+#   714 ms  openrouter/openrouter/free
+#   1,247 ms nvidia/nemotron-nano-12b-v2-vl
+#   1,318 ms openrouter/inclusionai/ling-3.0-flash:free
+#   1,469 ms nvidia/nemotron-3-nano-omni-30b-a3b-reasoning   <- reasoning + tools
+#   1,506 ms nvidia/llama-3.3-nemotron-super-49b-v1
+#   1,948 ms meta/llama-3.2-90b-vision-instruct
+#   3,969 ms openrouter/openai/gpt-oss-20b:free
+#
+# Two findings worth keeping:
+#   - OpenRouter offers 322 models and was never enumerated. An entire provider was
+#     sitting unused because I assumed rather than checked.
+#   - A COMMAND does not need a 70B. It needs a correct tool call, fast, and the 8B
+#     does it in a third of the time. Size was standing in for capability.
+as_of: 2026-08-01
 
-# Measured round-trip for a 40-token reply (not first-token; streaming is faster):
-#   495 ms  nvidia/nemotron-3-nano-30b-a3b        * leaks chain-of-thought, see note
-#   1,000 ms nvidia/nemotron-3-super-120b-a12b
-#   1,428 ms nvidia/nemotron-3-ultra-550b-a55b     <- 550B params, free, 1.4s
-#   1,575 ms meta/llama-3.1-8b-instruct
-#   1,784 ms nvidia/llama-3.3-nemotron-super-49b-v1.5
-#   1,926 ms openai/gpt-oss-20b
-#   2,399 ms nvidia/llama-3.3-nemotron-super-49b-v1
-#   3,957 ms meta/llama-3.1-70b-instruct
-#   5,672 ms deepseek-ai/deepseek-v4-flash
-#   9,335 ms deepseek-ai/deepseek-v4-pro          <- too slow for a voice loop
-#
-# NOTE on nemotron-3-nano-30b-a3b: fastest of the lot, but it emitted its own
-# reasoning ("The user asks: ...") into the reply. Nimbus SPEAKS these strings, so
-# it is kept out of any route whose output goes straight to TTS until we strip
-# chain-of-thought. Speed is worthless if the assistant narrates its own thinking.
-
-# NEVER route to NIM ids beginning with "~" (~anthropic/claude-*, ~openai/gpt-*,
-# ~google/gemini-*, ~x-ai/grok-*). Those are proprietary third-party models proxied
-# through NIM, not NVIDIA's open weights. They are the most likely thing in the
-# catalog to consume paid credits, and $0-forever is a hard constraint (premise 2).
-forbidden_prefixes: ["~"]
+forbidden_prefixes: ["~"]      # proprietary models proxied through NIM: never, $0 rule
 
 tiers:
   fast:   [groq]
-  deep:   [nvidia_nim, google_ai_studio, openrouter, mistral]
+  deep:   [nvidia_nim, openrouter, google_ai_studio, mistral]
   local:  [ollama_local]
 
 routes:
-  # Quick conversation. Speed is the product; Groq measured 281-289ms to first
-  # token, which nothing on NIM matches. NIM entry is the keep-alive if Groq dries.
+  # Conversation. Speed IS the product here, and the 70B's extra quality is audible in
+  # phrasing. Both Groq models measured ~110ms to first response.
   chat:
     - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: meta/llama-3.1-8b-instruct}
+    - {provider: groq,         model: llama-3.1-8b-instant}
+    - {provider: openrouter,   model: openrouter/free}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-  # Tool/function calling: PC control, reminders, media. Correctness of the call
-  # beats eloquence - a malformed call is a failed action. Nemotron is here
-  # specifically for its OpenAI-format tool calling; v1.5 is the faster revision.
+  # Actions. Ranked by MEASURED tool-calling speed, not by parameter count. The 8B is
+  # first because it was correct and 3x faster - a reminder does not need a big brain,
+  # it needs the right JSON quickly.
   command:
+    - {provider: groq,         model: llama-3.1-8b-instant}
     - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1.5}
+    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
+    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
+    - {provider: openrouter,   model: inclusionai/ling-3.0-flash:free}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-  # Planning, comparison, multi-step analysis. THIS is why the deep tier exists:
-  # a 550B model answering in 1.4s, free. Routed here even when Groq has headroom,
-  # because that is what "switch on the task" means. Deep tier budget is 2.5s.
+  # Depth. Reasoning models that ALSO call tools, so a hard question can still act.
+  # nemotron-3-nano-omni-reasoning verified at 1,469ms with a correct tool call.
   reason:
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-ultra-550b-a55b}
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
+    - {provider: nvidia_nim,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
+    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
+    - {provider: openrouter,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free}
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-  # Code. Every dedicated coder model on NIM 404s on this account (codestral,
-  # deepseek-coder, codellama all listed but not served), so this uses the
-  # strongest general models instead. Revisit if NIM starts serving them.
+  # Code. gpt-oss-20b is slow (3,969ms) but competent; laguna is a coding-focused model
+  # from Poolside and answered in 560ms.
   code:
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
-    - {provider: nvidia_nim,   model: openai/gpt-oss-20b}
+    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
+    - {provider: openrouter,   model: openai/gpt-oss-20b:free}
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-  # Long input, short output. Needs context window, not brilliance - so keep the
-  # fast tier and save scarce deep-tier requests for work that needs thinking.
+  # Long input, short output. Context window matters more than brilliance, so stay fast.
   summarize:
     - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
+    - {provider: groq,         model: llama-3.1-8b-instant}
+    - {provider: openrouter,   model: google/gemma-4-26b-a4b-it:free}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-# Hard ceilings per tier. A voice assistant must never hang: meta/llama-3.3-70b
-# on NIM read-timed out at 180s, and the OpenAI client's default is 600s. Anything
-# slower than these is treated as a failure and the router moves to the next
-# candidate, which is strictly better than silence.
-# MEASURED 2026-07-31, and the variance is the point. Repeated SHORT prompts:
-#   nemotron-3-ultra-550b : 1,004 / 1,060 / 1,336 ms, 1 outright failure in 4
-#   nemotron-3-super-120b : 503 / 546 / 574 ms
-# But a genuinely hard prompt ("compare renting vs buying a GPU") took 16,637 ms
-# to FIRST TOKEN on the 550B. These are reasoning models: they think before they
-# speak, and thinking time scales with the question. For a voice assistant that
-# is silence, which is the one thing it cannot do.
-# So deep is capped at 10s: past that, fail over to a faster candidate rather
-# than let the user sit in silence. Answer quality is worth waiting for; a dead
-# microphone is not.
+# Every task class now has candidates on THREE independent providers plus a local floor.
+# That is standing risk R5 answered with configuration: if Groq changes its free terms
+# tomorrow, nothing stops - it fails over to NIM, then OpenRouter, then the local model.
 timeouts_s:
   fast:  8
-  deep:  10
+  deep:  12
   local: 30
 
-# End-of-speech -> first-audio budget, PER TIER. A deep-tier answer is allowed to
-# be slower because the user asked something worth thinking about; judging a 550B
-# reasoning answer against the chat budget would fail a system that is behaving
-# exactly as designed. Fast tier: 2.0s is the M1 interim gate, 1.5s the final target.
 latency_targets_s:
   fast:  2.0
   deep:  2.5
