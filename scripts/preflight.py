@@ -47,19 +47,43 @@ def installed_locally() -> set[str]:
         return set()
 
 
-def check(router: Router, provider: str, model: str) -> tuple[bool, float, str]:
-    t0 = time.perf_counter()
-    try:
-        router._client(provider).chat.completions.create(
-            model=model, max_tokens=4, timeout=20,
-            messages=[{"role": "user", "content": "say: ok"}],
-        )
-        return True, (time.perf_counter() - t0) * 1000, ""
-    except Exception as e:  # noqa: BLE001
-        return False, (time.perf_counter() - t0) * 1000, str(e)[:60]
+def check(router: Router, provider: str, model: str, repeat: int) -> tuple[bool, float, str]:
+    """Median of N calls, not one.
+
+    The first version took a single sample and reported whatever it got. On another
+    machine that made ollama_cloud/gemma4:31b look like a 17,773ms model; five calls
+    put its median at 772ms. The 17s was a cold start, and I had already ordered the
+    routing table off single samples exactly like that one.
+
+    Median rather than mean, because the cold start is a real outlier that should not
+    drag the estimate but should not be hidden either - it is reported separately.
+    """
+    samples: list[float] = []
+    err = ""
+    for _ in range(repeat):
+        t0 = time.perf_counter()
+        try:
+            router._client(provider).chat.completions.create(
+                model=model, max_tokens=4, timeout=25,
+                messages=[{"role": "user", "content": "say: ok"}],
+            )
+            samples.append((time.perf_counter() - t0) * 1000)
+        except Exception as e:  # noqa: BLE001
+            err = str(e)[:52]
+    if not samples:
+        return False, 0.0, err
+    samples.sort()
+    return True, samples[len(samples) // 2], err
 
 
 def main() -> int:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--repeat", type=int, default=3,
+                    help="samples per model; the median is reported (default 3)")
+    repeat = max(1, ap.parse_args().repeat)
+
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
     router = Router()
@@ -86,29 +110,58 @@ def main() -> int:
 
     seen: dict[tuple[str, str], tuple[bool, float, str]] = {}
     broken: list[str] = []
+    slow: list[str] = []
+    targets = router.models.get("latency_targets_s", {})
 
-    t = Table(title="Routes")
-    for c in ("task", "provider/model", "ms", "status"):
-        t.add_column(c, justify="right" if c == "ms" else "left")
+    t = Table(title=f"Routes (median of {repeat})")
+    for c in ("task", "provider/model", "ms", "budget", "status"):
+        t.add_column(c, justify="right" if c in ("ms", "budget") else "left")
 
     for task, chain in router.models.get("routes", {}).items():
-        alive = 0
+        usable = 0
         for i, entry in enumerate(chain):
             p, m = entry["provider"], entry["model"]
             if not router.available(p):
-                t.add_row(task if i == 0 else "", f"{p}/{m}"[:44], "-", "[dim]no key[/dim]")
+                t.add_row(task if i == 0 else "", f"{p}/{m}"[:44], "-", "-",
+                          "[dim]no key[/dim]")
                 continue
             if (p, m) not in seen:
-                seen[(p, m)] = check(router, p, m)
+                seen[(p, m)] = check(router, p, m, repeat)
             ok, ms, err = seen[(p, m)]
-            alive += ok
+
+            # A reachable model that misses the latency budget is NOT "ok". The first
+            # version of this script reported a 17,773ms response as ok, which is true
+            # about HTTP and false about the product - nobody waits eighteen seconds to
+            # hear what the weather is. Reachability and fitness are different questions
+            # and conflating them is how a slow route survives a green check.
+            budget_s = targets.get(router.tier_of(p), 0)
+            budget_ms = budget_s * 1000
+            if not ok:
+                status = f"[red]{err}[/red]"
+            elif budget_ms and ms > budget_ms:
+                status = f"[yellow]SLOW[/yellow]"
+                slow.append(f"{task}: {p}/{m} {ms:,.0f}ms > {budget_s}s")
+                usable += 1
+            else:
+                status = "[green]ok[/green]"
+                usable += 1
+            if ok and err:
+                status += " [dim](flaky)[/dim]"
+
             t.add_row(task if i == 0 else "", f"{p}/{m}"[:44], f"{ms:,.0f}",
-                      "[green]ok[/green]" if ok else f"[red]{err}[/red]")
-        if alive == 0:
+                      f"{budget_s:g}s" if budget_s else "-", status)
+        if usable == 0:
             broken.append(task)
         t.add_section()
 
     console.print(t)
+
+    if slow:
+        console.print("\n[yellow bold]Reachable but over budget:[/yellow bold]")
+        for s in slow:
+            console.print(f"  {s}")
+        console.print("[dim]Cold starts inflate a first call - ollama_cloud unloads idle "
+                      "models, so a rarely-used failover leg is always cold.[/dim]")
 
     if broken:
         console.print(f"\n[red bold]{len(broken)} task class(es) have NO working route: "

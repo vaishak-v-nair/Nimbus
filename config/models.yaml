@@ -49,10 +49,10 @@ routes:
   command:
     - {provider: groq,         model: llama-3.1-8b-instant}
     - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
     - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
     - {provider: ollama_cloud, model: gemma4:31b}
     - {provider: ollama_cloud, model: gpt-oss:20b}
+    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}   # demoted, see `code`
     - {provider: ollama_local, model: qwen2.5:3b}
 
   # Depth. Reasoning models that ALSO call tools, so a hard question can still act.
@@ -64,13 +64,16 @@ routes:
     - {provider: groq,         model: llama-3.3-70b-versatile}
     - {provider: ollama_local, model: qwen2.5:3b}
 
-  # Code. gpt-oss-20b is slow (3,969ms) but competent; laguna is a coding-focused model
-  # from Poolside and answered in 560ms.
+  # Code. laguna-xs led this route on one 560ms sample and has since returned 503
+  # ResourceExhausted on every attempt, across two machines and two days - NIM is not
+  # serving it on the free tier. It stays in the chain because capacity errors do come
+  # back, but a model that cannot answer is not a first choice no matter how fast it
+  # was the day I measured it. That is what ordering a route off a single sample buys.
   code:
-    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}
     - {provider: ollama_cloud, model: gpt-oss:120b}
     - {provider: ollama_cloud, model: gpt-oss:20b}
     - {provider: groq,         model: llama-3.3-70b-versatile}
+    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}   # 503 since 2026-08-01
     - {provider: ollama_local, model: qwen2.5:3b}
 
   # Long input, short output. Context window matters more than brilliance, so stay fast.
@@ -82,7 +85,20 @@ routes:
 
 # Every task class now has candidates on THREE independent providers plus a local floor.
 # That is standing risk R5 answered with configuration: if Groq changes its free terms
-# tomorrow, nothing stops - it fails over to NIM, then OpenRouter, then the local model.
+# tomorrow, nothing stops - it fails over to NIM, then Ollama Cloud, then the local model.
+#
+# THE COLD-START TRAP, worth stating because it is counter-intuitive and it bit us.
+# Ollama Cloud unloads idle models exactly like the local daemon does. A first call
+# measured 17,773ms on one machine while the median of five consecutive calls was 772ms.
+# A failover leg is by definition the leg that is almost never used, so it is almost
+# always cold - meaning these entries will pay the 17s precisely when they are finally
+# needed, which is the worst possible moment. They are still worth having (17s beats no
+# answer) but they are ranked below providers that stay warm, and nothing that can be a
+# primary route should live on a provider that unloads.
+#
+# Corollary: measure route order from the MEDIAN of several calls. Ordering off single
+# samples put a 503-dead model at the head of the code route and made a 772ms model look
+# like an 18-second one. preflight.py --repeat exists because of this.
 timeouts_s:
   fast:  8
   deep:  12
