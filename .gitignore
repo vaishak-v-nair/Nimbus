@@ -22,3 +22,11 @@ recordings/
 # Obsidian vault: private session history and design memory.
 # Lives inside the repo for convenience; must NEVER publish when Nimbus goes open source.
 Nimbus Intelligence/
+
+# Local databases. traces.db stores the user's actual UTTERANCES verbatim - Class L
+# data under the design doc, and the single most personal thing this project holds.
+# ledger.db and memory.db are the same category. They stay on the machine that made
+# them: not in git, not in the vault, and never in a prompt sent to a hosted model.
+data/
+*.db
+

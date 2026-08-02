@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import time
 from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +32,7 @@ from .compress import count_tokens, trim_history
 from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
+from .traces import Traces, Turn, failover_depth
 
 log = logging.getLogger("nimbus.agent")
 
@@ -167,6 +170,17 @@ class Agent:
         # stranger, which is the largest single gap between an assistant and someone.
         self.memory = memory or (Memory() if use_memory else None)
         self.recalled: list[str] = []
+        # P8 Phase 1. One row per turn, joining what the ledger and the audit log each
+        # only half-knew. Purely observational - it changes no decision, it only makes
+        # the decisions inspectable afterwards. Off with NIMBUS_TRACE=0 for benchmarks
+        # that should not pollute the record.
+        self.traces: Traces | None = None
+        if os.environ.get("NIMBUS_TRACE", "1") != "0":
+            try:
+                self.traces = Traces()
+            except Exception as e:  # noqa: BLE001 - telemetry must never block a turn
+                log.warning("trace store unavailable: %s", e)
+        self._gate: dict[str, Any] = {}
 
     # ---------- helpers ----------
 
@@ -306,7 +320,13 @@ class Agent:
         tier was built for. Generalising to phrasings nobody wrote down is what models
         are for; hand-maintaining a vocabulary is what they replace.
         """
-        if self._WANTS_TOOL.search(text or "") or self._classify_wants_action(text):
+        # Record WHICH mechanism opened the gate, not just that it opened. "no tools
+        # were attached" and "tools were attached and went unused" are different bugs
+        # with different fixes, and reading them as one thing is precisely what sent me
+        # after phrasing when the real fault was routing. See nimbus/traces.py.
+        self._gate = {"regex": False, "model": None, "failed": False}
+        self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
+        if self._gate["regex"] or self._classify_wants_action(text):
             return registry.openai_schemas(self._packs_for(text))
         return []
 
@@ -395,12 +415,16 @@ class Agent:
                     messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
                               {"role": "user", "content": text}],
                 )
-                return "ACTION" in (r.choices[0].message.content or "").upper()
+                said = "ACTION" in (r.choices[0].message.content or "").upper()
+                self._gate["model"] = said
+                return said
             except Exception as e:  # noqa: BLE001
                 log.warning("action classifier unavailable (%s: %s) - attaching tools "
                             "anyway; recall matters more than tokens", provider, e)
+                self._gate["failed"] = True
                 return True
         log.warning("no local classifier reachable - attaching tools on every turn")
+        self._gate["failed"] = True
         return True
 
     def _memory_shortcircuit(self, name: str, args: dict) -> str | None:
@@ -503,7 +527,44 @@ class Agent:
 
     # ---------- the loop ----------
 
+    def _record(self, text: str, *, task: str = "", outcome: str,
+                steps: list[Step] | None = None, choice: Choice | None = None,
+                first_ms: float = 0.0, started: float = 0.0,
+                schemas_n: int = 0, tokens_in: int = 0, error: str = "") -> None:
+        """Write the turn. Never raises: a broken recorder must not break the assistant.
+
+        Deterministic and confirmation turns are recorded too, with no provider. They
+        are not noise - they are the turns that cost ZERO tokens, and the $0 thesis
+        wants them counted rather than invisible.
+        """
+        if not self.traces:
+            return
+        try:
+            steps = steps or []
+            g = self._gate or {}
+            t = Turn(
+                utterance=text, task=task, outcome=outcome,
+                gate_regex=g.get("regex"), gate_model=g.get("model"),
+                gate_failed=bool(g.get("failed")), schemas_n=schemas_n,
+                provider=choice.provider if choice else "",
+                model=choice.model if choice else "",
+                failover_depth=(failover_depth(self.router.models, task,
+                                               choice.provider, choice.model)
+                                if choice else None),
+                tools_called=[s.tool for s in steps],
+                tools_ok=sum(1 for s in steps if s.ok),
+                tools_failed=sum(1 for s in steps if not s.ok),
+                first_token_ms=first_ms,
+                total_ms=(time.perf_counter() - started) * 1000 if started else 0.0,
+                tokens_in=tokens_in, error=error,
+            )
+            self.traces.write(t)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not record trace: %s", e)
+
     def turn(self, text: str) -> TurnResult:
+        started = time.perf_counter()
+        self._gate = {}
         # A pending confirmation owns the next utterance completely. It must never be
         # routed to a model and answered conversationally - that is how "confirm"
         # becomes a chat message and a delete quietly never happens (or worse, does).
@@ -512,6 +573,7 @@ class Agent:
             said = str(out.result) if out.ok else (out.error or "Cancelled.")
             self.history += [{"role": "user", "content": text},
                              {"role": "assistant", "content": said}]
+            self._record(text, outcome="confirm_resolved", started=started)
             return TurnResult(said)
 
         # Answer identity questions without a model: known answer, zero tokens, and it
@@ -520,6 +582,7 @@ class Agent:
         if fixed is not None:
             self.history += [{"role": "user", "content": text},
                              {"role": "assistant", "content": fixed}]
+            self._record(text, outcome="deterministic", started=started)
             return TurnResult(fixed)
 
         task = classify(text)
@@ -592,6 +655,9 @@ class Agent:
                 out = self.executor.execute(name, args)
             except ConfirmationRequired as c:
                 self.history.append({"role": "assistant", "content": c.prompt})
+                self._record(text, task=task.value, outcome="confirm_pending", steps=steps,
+                             choice=choice, first_ms=first_ms, started=started,
+                             schemas_n=len(tools))
                 return TurnResult(c.prompt, steps, choice, first_ms,
                                   awaiting_confirmation=True)
 
@@ -690,8 +756,15 @@ class Agent:
         # This is what keeps cost per exchange flat instead of creeping upward.
         self.history = trim_history(self.history, max_turns=self.max_turns,
                                     max_tokens=self.max_history_tokens)
-        return TurnResult(said, steps, choice, first_ms,
-                          tokens_in=sum(count_tokens(m["content"]) for m in self._messages()))
+        tokens_in = sum(count_tokens(m["content"]) for m in self._messages())
+        # "acted" vs "spoke" is the distinction the whole table is built around: tools
+        # attached and unused is a different failure from tools never offered.
+        self._record(text, task=task.value,
+                     outcome=("acted" if any(s.ok for s in steps)
+                              else "no_provider" if choice is None else "spoke"),
+                     steps=steps, choice=choice, first_ms=first_ms, started=started,
+                     schemas_n=len(tools), tokens_in=tokens_in)
+        return TurnResult(said, steps, choice, first_ms, tokens_in=tokens_in)
 
     # ---------- proactivity ----------
 
