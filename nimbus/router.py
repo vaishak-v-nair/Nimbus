@@ -120,12 +120,55 @@ class Router:
         """
         import threading
 
+        def _serve_if_down(base: str) -> None:
+            """Start the Ollama service if nothing is listening.
+
+            The local floor has now failed twice for two different reasons - once the
+            model was never pulled, once the service simply was not running - and both
+            times it took a debugging session to notice, because the failure is silent
+            and the classifier degrades quietly. A floor that depends on someone having
+            remembered to start an app is not a floor.
+
+            Only ever starts a service the user already installed, and only when the
+            port is dead. If it is not installed this fails and we carry on hosted.
+            """
+            import shutil
+            import subprocess
+
+            root = base.rstrip("/").removesuffix("/v1")
+            try:
+                httpx.get(root + "/api/tags", timeout=3)
+                return                                    # already up, nothing to do
+            except Exception:  # noqa: BLE001
+                pass
+            exe = shutil.which("ollama")
+            if not exe:
+                log.warning("ollama is not on PATH - no local floor this session")
+                return
+            log.warning("ollama service is down; starting it")
+            try:
+                subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not start ollama: %s", e)
+                return
+            for _ in range(15):                           # up to ~30s, it is a cold service
+                time.sleep(2)
+                try:
+                    httpx.get(root + "/api/tags", timeout=3)
+                    log.warning("ollama service is up")
+                    return
+                except Exception:  # noqa: BLE001
+                    continue
+            log.warning("ollama did not come up in 30s")
+
         def _pin() -> None:
             for provider in self.models.get("tiers", {}).get("local", []):
                 model = self.caps["providers"][provider].get("pinned_model")
                 base = self.caps["providers"][provider]["base_url"]
                 if not model:
                     continue
+                _serve_if_down(base)
                 try:
                     # The native /api/chat endpoint, not the OpenAI-compatible one:
                     # keep_alive is an Ollama concept and the compatible layer drops it.

@@ -38,13 +38,22 @@ from nimbus.router import Router  # noqa: E402
 console = Console()
 
 
-def installed_locally() -> set[str]:
-    """What Ollama actually HAS, which is not the same as Ollama being up."""
+def installed_locally() -> tuple[bool, set[str]]:
+    """(daemon_up, models_it_serves) - and the two must not be collapsed.
+
+    The first version returned a bare set, so "the daemon is not running" and "the
+    daemon is running but empty" both came out as the empty set. Preflight then told
+    Vaishak to run `ollama pull qwen2.5:3b` when the model was already on disk and the
+    SERVICE was down. A wrong fix is worse than no fix: it sends you to re-download two
+    gigabytes to solve a problem that needed the app started.
+
+    Distinguishing the two is the whole job of a diagnostic.
+    """
     try:
         r = httpx.get("http://localhost:11434/api/tags", timeout=10)
-        return {m["name"] for m in r.json().get("models", [])}
+        return True, {m["name"] for m in r.json().get("models", [])}
     except Exception:  # noqa: BLE001
-        return set()
+        return False, set()
 
 
 def check(router: Router, provider: str, model: str, repeat: int) -> tuple[bool, float, str]:
@@ -88,7 +97,7 @@ def main() -> int:
     load_dotenv(ROOT / ".env", override=True)
     router = Router()
 
-    local_models = installed_locally()
+    daemon_up, local_models = installed_locally()
     local_providers = router.models.get("tiers", {}).get("local", [])
 
     console.print("[bold]Preflight[/bold] — checking that the routing table is true\n")
@@ -98,12 +107,19 @@ def main() -> int:
     # the removal of the only tier that is guaranteed free and offline.
     for p in local_providers:
         pinned = router.caps["providers"][p].get("pinned_model", "")
-        if not local_models:
-            console.print(f"[red]LOCAL FLOOR MISSING[/red] — {p} serves no models at all.")
-            console.print(f"[dim]  fix: ollama pull {pinned}[/dim]\n")
+        if not daemon_up:
+            # Say which failure it is, and check the disk before recommending a download.
+            on_disk = (Path.home() / ".ollama/models/manifests/registry.ollama.ai/library"
+                       / pinned.split(":")[0] / (pinned.split(":") + ["latest"])[1]).exists()
+            console.print(f"[red]LOCAL FLOOR DOWN[/red] — the Ollama service is not "
+                          f"running (nothing listening on 11434).")
+            console.print(f"[dim]  the model is {'already on disk' if on_disk else 'NOT on disk'}"
+                          f" — this is a service problem, not a download problem[/dim]")
+            console.print(f"[dim]  fix: start Ollama, then "
+                          f"{'nothing else' if on_disk else f'ollama pull {pinned}'}[/dim]\n")
         elif pinned and pinned not in local_models:
             console.print(f"[red]LOCAL FLOOR MISSING[/red] — {p} is up but '{pinned}' "
-                          f"is not installed. Has: {', '.join(sorted(local_models))}")
+                          f"is not installed. Has: {', '.join(sorted(local_models)) or '(none)'}")
             console.print(f"[dim]  fix: ollama pull {pinned}[/dim]\n")
         else:
             console.print(f"[green]local floor ok[/green] — {p}/{pinned}\n")
