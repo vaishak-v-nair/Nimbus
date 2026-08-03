@@ -176,6 +176,18 @@ def main() -> int:
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
 
+    # ONE Nimbus per machine. Started from the tray and again from a terminal, two
+    # processes fight over the microphone and write to the same SQLite files; on
+    # Windows the loser usually just goes deaf, silently.
+    from nimbus.resilience import AlreadyRunning, SingleInstance, due_reminders_on_boot
+
+    lock = SingleInstance()
+    try:
+        lock.acquire()
+    except AlreadyRunning as e:
+        console.print(f"[yellow]{e}[/yellow]")
+        return 1
+
     import smoke_test as st
     st.QUIET = True          # silence per-utterance STT logging
     from nimbus import Agent
@@ -203,6 +215,17 @@ def main() -> int:
                   f"[dim]persona={args.persona or 'default'} · Ctrl-C to stop[/dim]\n")
 
     hello = agent.greeting() or "I'm here."
+
+    # Reminders that came due while Nimbus was not running. Late is not the same as
+    # missed: a reminder silently dropped because the process restarted at 5:59 is
+    # worse than never accepting it, because the person stopped keeping it in their
+    # own head on the strength of a promise.
+    missed = due_reminders_on_boot()
+    if missed:
+        ago = lambda w: max(1, int((time.time() - w) // 60))  # noqa: E731
+        overdue = "; ".join(f"{t}, {ago(w)} minutes ago" for _i, t, w in missed[:3])
+        hello = f"{hello} While I was away: {overdue}."
+
     console.print(f"[bold green]nimbus:[/bold green] {hello}")
     mouth.say(hello)
     # The greeting counts as having just spoken, so the first reply needs no wake word.
@@ -275,6 +298,7 @@ def main() -> int:
     finally:
         scheduler.stop()
         ear.stop()
+        lock.release()
     return 0
 
 
