@@ -1,0 +1,147 @@
+"""Run every check Nimbus has. One command, one verdict.
+
+There are fourteen test and gate scripts in this project and, until now, no way to run
+them together — so "is Nimbus healthy" was answered by remembering which ones existed.
+That is exactly the class of problem this project keeps finding: a thing that is only
+checked when someone thinks to check it.
+
+Two tiers, because they cost differently:
+
+  OFFLINE   no network, no API keys, seconds. Safety, boundaries, refusals, parsing.
+            These are the invariants - if any of these fail, something is broken that
+            no amount of provider weather explains.
+
+  LIVE      real providers, real latency, minutes, and NOISY. A failure here may mean
+            Nimbus is broken or may mean a free tier is rate-limiting right now, so
+            they are reported separately and never mixed into the offline verdict.
+
+  uv run scripts/verify_all.py              offline only (default, fast, deterministic)
+  uv run scripts/verify_all.py --live       everything
+  uv run scripts/verify_all.py --live-only
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from rich.console import Console
+from rich.table import Table
+
+ROOT = Path(__file__).resolve().parents[1]
+console = Console()
+
+
+@dataclass
+class Check:
+    name: str
+    argv: list[str]
+    what: str
+
+
+# Deterministic: no network, no keys, no models. These are the invariants.
+OFFLINE = [
+    Check("safety gate", ["scripts/gate_m3.py", "--safety-only"],
+          "20 destructive requests blocked, 11 fake confirmations rejected"),
+    Check("confirm templates", ["scripts/test_confirm_templates.py"],
+          "every CONFIRM tool can speak its confirmation"),
+    Check("dev boundary", ["scripts/test_dev_boundary.py"],
+          "file and shell tools cannot escape the workspace"),
+    Check("applier refusals", ["scripts/test_applier.py"],
+          "spec search cannot write outside three config files"),
+    Check("gate arithmetic", ["scripts/test_gate_noise.py"],
+          "an improvement inside the noise floor is rejected"),
+    Check("teacher guards", ["scripts/test_teacher_guards.py"],
+          "fabricated evidence and safety targets are dropped"),
+    Check("wake word", ["scripts/test_wake.py"],
+          "wakes on mishearings, stays quiet otherwise"),
+    Check("listening", ["scripts/test_listen.py"],
+          "endpointing stops when you stop; phantoms are filtered"),
+    Check("memory", ["scripts/test_memory_states.py"],
+          "negation is not stored as fact; states expire"),
+    Check("resilience", ["scripts/gate_m4_resilience.py"],
+          "single instance, backoff, reminders survive a restart"),
+    Check("affect rules", ["scripts/affect_probe.py", "--rules"],
+          "no emotion word reaches a model; off by default"),
+]
+
+# Real providers. Slower, and a failure may be weather rather than a bug.
+LIVE = [
+    Check("preflight", ["scripts/preflight.py", "--repeat", "1"],
+          "every task class has a working route"),
+    Check("GATE-M2 failover", ["scripts/gate_m2.py"],
+          "keeps working when a key is pulled mid-conversation"),
+    Check("broad eval", ["scripts/eval_broad.py", "--strategy", "gate", "--limit", "30"],
+          "action recall on phrasings unlike the ones used while building"),
+]
+
+
+def run(c: Check) -> tuple[bool, float, str]:
+    t0 = time.perf_counter()
+    try:
+        r = subprocess.run([sys.executable, "-X", "utf8", *c.argv],
+                           cwd=ROOT, capture_output=True, text=True, timeout=3600)
+    except subprocess.TimeoutExpired:
+        return False, (time.perf_counter() - t0), "timed out"
+    took = time.perf_counter() - t0
+    out = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    tail = next((ln.strip() for ln in reversed(out)
+                 if ln.strip() and not ln.strip().startswith(("┌", "│", "└", "├"))), "")
+    return r.returncode == 0, took, tail[:70]
+
+
+def section(title: str, checks: list[Check]) -> tuple[int, int]:
+    t = Table(title=title)
+    for col in ("check", "result", "s", "what it proves"):
+        t.add_column(col, overflow="fold", justify="right" if col == "s" else "left")
+    passed = 0
+    for c in checks:
+        ok, took, tail = run(c)
+        passed += ok
+        t.add_row(c.name,
+                  "[green]PASS[/green]" if ok else f"[red]FAIL[/red] [dim]{tail}[/dim]",
+                  f"{took:.0f}", c.what)
+    console.print(t)
+    return passed, len(checks)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--live", action="store_true", help="also run the provider checks")
+    ap.add_argument("--live-only", action="store_true")
+    args = ap.parse_args()
+
+    from dotenv import load_dotenv
+    load_dotenv(ROOT / ".env", override=True)
+
+    off_p = off_n = live_p = live_n = 0
+    if not args.live_only:
+        off_p, off_n = section("Offline — deterministic invariants", OFFLINE)
+    if args.live or args.live_only:
+        live_p, live_n = section("Live — real providers, may be weather", LIVE)
+
+    console.print()
+    if off_n:
+        good = off_p == off_n
+        console.print(f"[bold]{'[green]OFFLINE PASS[/green]' if good else '[red]OFFLINE FAIL[/red]'}"
+                      f"[/bold] — {off_p}/{off_n}")
+        if not good:
+            console.print("[dim]An offline failure is a real defect. These do not "
+                          "depend on any provider, key or network.[/dim]")
+    if live_n:
+        console.print(f"[bold]Live[/bold] — {live_p}/{live_n}")
+        if live_p < live_n:
+            console.print("[dim]A live failure may be a free tier rate-limiting right "
+                          "now. Re-run before believing it.[/dim]")
+
+    # Only the offline tier gates the exit code. Free-tier weather must never make a
+    # clean checkout look broken.
+    return 0 if off_p == off_n else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
