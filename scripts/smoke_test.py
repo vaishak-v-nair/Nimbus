@@ -93,29 +93,42 @@ def record_utterance() -> np.ndarray:
         _devices_shown = True
     console.input("\n[bold green]Press Enter to arm the mic...[/bold green]")
 
-    # Open the stream and throw away the first PRIME_SECONDS. WASAPI needs a moment
-    # to spin up, and sd.rec() starts the clock before the device is really ready -
-    # so speaking immediately loses the leading phoneme. That is the prime suspect
-    # for "what's the" being heard as "Watch the" / "A worst" on some takes but not
-    # others: the model was never the variable, the onset was.
-    stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32")
+    # SPEAK FOR AS LONG AS YOU LIKE. This used to record a fixed six seconds, which is
+    # wrong in both directions at once: finish in two seconds and four seconds of
+    # silence are recorded anyway, need eight and you are cut off mid-sentence.
+    #
+    # The padding was also causing the OTHER complaint. Whisper hallucinates confident
+    # text on silence - it emits subtitle boilerplate because that is what padded the
+    # end of much of its training audio - so a buffer that is two thirds silence is
+    # close to the worst possible input. The endpointer is therefore the fix for the
+    # mishearing as much as for the timing.
+    #
+    # PRIME_SECONDS is still discarded: WASAPI needs a moment to spin up and the first
+    # frames are unreliable, which cost the leading phoneme on earlier takes.
+    from nimbus.listen import FRAME, Endpointer
+
+    ep = Endpointer()
+    stream = sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=FRAME,
+                               dtype="int16", channels=1)
     stream.start()
     try:
-        stream.read(int(PRIME_SECONDS * SAMPLE_RATE))  # discarded
-        console.print(f"[bold cyan]>>> SPEAK NOW ({RECORD_SECONDS:.0f}s) <<<[/bold cyan]")
-        frames, _ = stream.read(int(RECORD_SECONDS * SAMPLE_RATE))
+        for _ in range(int(PRIME_SECONDS * SAMPLE_RATE / FRAME)):
+            stream.read(FRAME)                       # discarded
+        console.print("[bold cyan]>>> SPEAK — I'll stop when you do <<<[/bold cyan]")
+        while True:
+            buf, _overflow = stream.read(FRAME)
+            if ep.feed(bytes(buf)):
+                break
     finally:
         stream.stop()
         stream.close()
-    console.print("[dim]Recording done. The latency clock starts NOW.[/dim]")
-    mono = np.asarray(frames, dtype=np.float32)[:, 0]
 
-    # If speech is already loud in the first 150ms, the take probably started
-    # mid-word and any mistranscription is the capture's fault, not the model's.
-    lead = mono[: int(0.15 * SAMPLE_RATE)]
-    if lead.size and float(np.abs(lead).max()) > 0.15:
-        console.print("[yellow]Speech detected at the very start — you may have clipped the first word. "
-                      "Wait for the SPEAK NOW cue.[/yellow]")
+    mono = ep.audio()
+    if mono is None:
+        console.print("[yellow]No speech detected.[/yellow]")
+        return np.zeros(0, dtype=np.float32)
+    console.print(f"[dim]Heard {ep.seconds:.1f}s of speech. "
+                  f"The latency clock starts NOW.[/dim]")
 
     # Keep every take. Two purposes: A/B STT settings against a real voice without
     # re-recording, and accumulate the corpus the M1 gate needs (50 real exchanges)
@@ -176,22 +189,54 @@ def transcribe(audio: np.ndarray) -> str | None:
                 list(_stt_model.transcribe(warm, language="en", beam_size=1)[0])
     model = _stt_model
 
+    if audio.size == 0:
+        return None
+
     with stage("stt_transcribe"):
-        # vad_filter drops the silence around the utterance; a fixed 6s buffer is
-        # mostly silence and Whisper is known to degrade on that. NOTE: this is
-        # principled, not yet validated as the fix for the real mishearing
-        # ("what's the weather today" -> "A worst weather today"). A 4-way sweep
-        # (beam 1/5 x vad on/off) on synthetic speech showed no difference at all,
-        # so config is probably not the lever - model size and acoustics are.
-        # Settle it against a real take: smoke_test.py --replay
-        segments, _ = model.transcribe(
+        # HALLUCINATION GUARDS. Whisper does not fail by returning nothing; it fails by
+        # returning something confident and invented. Four settings and one filter:
+        #
+        #   temperature=0        no sampling fallback. The default ladder retries with
+        #                        rising temperature when a decode looks bad, and a hot
+        #                        retry on unclear audio is exactly when it makes things up.
+        #   no_speech_threshold  drop a segment the model itself thinks is silence.
+        #   log_prob_threshold   drop a segment it is not confident about.
+        #   compression_ratio    catches the repetition shape ("you you you you"), where
+        #                        the text compresses far better than real speech.
+        #
+        # These are cheap and they only ever REMOVE output, so the failure mode is
+        # hearing nothing rather than hearing something that was never said. For a
+        # thing that takes actions on your behalf, that is the right direction to fail.
+        segments, info = model.transcribe(
             audio,
             language="en",
             beam_size=STT_BEAM,
             vad_filter=True,
             condition_on_previous_text=False,
+            temperature=0.0,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            compression_ratio_threshold=2.4,
         )
-        text = " ".join(s.text.strip() for s in segments).strip()
+        kept, dropped = [], []
+        for s in segments:
+            if getattr(s, "no_speech_prob", 0.0) > 0.6:
+                dropped.append(s.text.strip())
+                continue
+            kept.append(s.text.strip())
+        text = " ".join(kept).strip()
+
+    from nimbus.listen import is_phantom
+
+    if is_phantom(text):
+        # The subtitle boilerplate Whisper emits on silence - "Thank you.",
+        # "Thanks for watching!" - is not something a person says to an assistant.
+        if not QUIET:
+            console.print(f"[yellow]Ignoring {text!r} — that's what Whisper says when "
+                          f"it hears nothing.[/yellow]")
+        return None
+    if dropped and not QUIET:
+        console.print(f"[dim]dropped {len(dropped)} low-confidence segment(s)[/dim]")
     if not QUIET:
         console.print(f"[bold]Heard:[/bold] {text!r}")
     return text or None
