@@ -47,6 +47,28 @@ class Blocked(Exception):
     """Denylisted, or confirmation was attempted and failed."""
 
 
+class _Args(dict):
+    """The tool arguments, usable two ways inside a confirm_template.
+
+        "{args}"            -> path=notes.txt, content=hello
+        "{args[command]}"   -> git status
+
+    A confirmation is SPOKEN, and a tool that can name the one value that matters
+    ("Run: git status - say confirm") is far clearer aloud than one reciting every
+    key. Missing keys render as a placeholder rather than raising: a template typo
+    must never stop a destructive action from being confirmed out loud.
+    """
+
+    def __missing__(self, key: str) -> str:
+        return "(unspecified)"
+
+    def __str__(self) -> str:
+        return ", ".join(f"{k}={v}" for k, v in self.items()) or "no arguments"
+
+    def __format__(self, spec: str) -> str:
+        return format(str(self), spec)
+
+
 @dataclass
 class Outcome:
     ok: bool
@@ -98,10 +120,14 @@ class Executor:
         # Confirmation gate. Note this fires BEFORE dry-run: a destructive tool in
         # dry-run still rehearses the confirmation, so the UX is tested too.
         if tool.risk is Risk.CONFIRM and not confirmed:
-            prompt = tool.confirm_template.format(
-                name=name.replace("_", " "),
-                args=", ".join(f"{k}={v}" for k, v in args.items()) or "no arguments",
-            )
+            # `args` has to work BOTH ways in a template: "{args}" for the generic
+            # phrasing, and "{args[command]}" when a tool wants to read one value back
+            # ("Run: git status - say confirm"). It used to be a plain joined string, so
+            # a subscript raised TypeError and the confirmation crashed instead of being
+            # spoken - which meant a destructive tool failed CLOSED but noisily, found
+            # by GATE-M2 rather than by anyone reading the code.
+            prompt = tool.confirm_template.format(name=name.replace("_", " "),
+                                                  args=_Args(args))
             self._audit(tool=name, args=args, risk=tool.risk, outcome="awaiting_confirmation")
             self._pending = (name, args)
             raise ConfirmationRequired(name, args, prompt)

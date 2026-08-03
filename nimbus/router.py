@@ -225,6 +225,35 @@ class Router:
     def candidates(self, task: Task) -> Iterable[dict]:
         return self.models["routes"].get(task.value, [])
 
+    def eligible(self, task: Task, attempts: list[str]) -> Iterable[Choice]:
+        """Yield the models worth trying, and RECORD why each of the others was not.
+
+        The skip conditions used to be duplicated byte-for-byte in two methods, and
+        both `continue`d in silence. So when everything failed the error named only the
+        models that were actually tried - "no provider served tools for task=chat:
+        groq/llama-3.1-8b-instant" - while three other candidates had been passed over
+        for reasons nobody could see. GATE-M2 found it by pulling a key and getting an
+        error that described one attempt out of four.
+
+        A router that cannot say why it declined to use something is unfixable the day
+        it stops working, which is exactly the day the $0 thesis depends on it.
+        """
+        for cand in self.candidates(task):
+            provider, model = cand["provider"], cand["model"]
+            if self._forbidden(model):
+                attempts.append(f"{provider}/{model}: forbidden")
+                continue
+            if not self.available(provider):
+                attempts.append(f"{provider}/{model}: no key")
+                continue
+            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
+                why = "exhausted" if self.ledger.is_exhausted(provider, model) else "over cap"
+                attempts.append(f"{provider}/{model}: {why}")
+                continue
+            yield Choice(provider, model, task,
+                         self.caps["providers"][provider]["base_url"],
+                         f"task={task.value}")
+
     def choose(self, text: str, *, task: Task | None = None) -> Choice:
         """Pick the best eligible brain for this utterance. Never calls an LLM."""
         task = task or classify(text)
@@ -305,14 +334,8 @@ class Router:
         if comp.saved > 0:
             self.tokens_saved += comp.saved
 
-        for cand in self.candidates(task):
-            provider, model = cand["provider"], cand["model"]
-            if self._forbidden(model) or not self.available(provider):
-                continue
-            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
-                continue
-            choice = Choice(provider, model, task,
-                            self.caps["providers"][provider]["base_url"], f"task={task.value}")
+        for choice in self.eligible(task, attempts):
+            provider, model = choice.provider, choice.model
             try:
                 t0 = time.perf_counter()
                 kw: dict[str, Any] = {}
@@ -358,14 +381,8 @@ class Router:
         attempts: list[str] = []
         last_error: Exception | None = None
 
-        for cand in self.candidates(task):
-            provider, model = cand["provider"], cand["model"]
-            if self._forbidden(model) or not self.available(provider):
-                continue
-            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
-                continue
-            choice = Choice(provider, model, task,
-                            self.caps["providers"][provider]["base_url"], f"task={task.value}")
+        for choice in self.eligible(task, attempts):
+            provider, model = choice.provider, choice.model
             try:
                 t0 = time.perf_counter()
                 kw: dict[str, Any] = {}
