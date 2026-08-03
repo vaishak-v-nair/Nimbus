@@ -37,6 +37,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 console = Console()
 
+from nimbus.wake import detect as wake_detect  # noqa: E402
+
 SR = 16_000
 FRAME_MS = 30                      # webrtcvad accepts 10, 20 or 30ms frames
 FRAME = SR * FRAME_MS // 1000
@@ -165,6 +167,10 @@ def main() -> int:
                     help="press Enter before each turn instead of listening continuously")
     ap.add_argument("--aggressiveness", type=int, default=2,
                     help="VAD strictness 0-3; raise it in a noisy room")
+    ap.add_argument("--always-on", action="store_true",
+                    help="answer everything, no wake word (the old behaviour)")
+    ap.add_argument("--follow-up-s", type=float, default=25.0,
+                    help="seconds after a reply during which no wake word is needed")
     args = ap.parse_args()
 
     from dotenv import load_dotenv
@@ -199,6 +205,11 @@ def main() -> int:
     hello = agent.greeting() or "I'm here."
     console.print(f"[bold green]nimbus:[/bold green] {hello}")
     mouth.say(hello)
+    # The greeting counts as having just spoken, so the first reply needs no wake word.
+    last_spoke_at = time.time()
+    if not args.always_on:
+        console.print(f"[dim]Say \"Hey Nimbus\" to get its attention. "
+                      f"It stays awake for {args.follow_up_s:.0f}s after replying.[/dim]")
 
     try:
         while True:
@@ -218,11 +229,38 @@ def main() -> int:
 
             t0 = time.perf_counter()
             heard = st.transcribe(audio)
-            if not heard or len(heard.split()) < 2:
+            if not heard:
+                continue
+
+            # THE WAKE WORD. Until now Nimbus answered every sentence spoken near it,
+            # which is not an assistant, it is an eavesdropper - and the product is
+            # named for a phrase that did nothing.
+            #
+            # Once awake it STAYS awake for a while, because "Hey Nimbus" before every
+            # sentence is not how anyone talks. The follow-up window is the difference
+            # between addressing someone and operating a device.
+            if not args.always_on:
+                awake = (time.time() - last_spoke_at) < args.follow_up_s
+                w = wake_detect(heard)
+                if w.woke:
+                    heard = w.remainder
+                    if not heard:
+                        # Name alone: acknowledge and listen, do not route it anywhere.
+                        console.print("[bold]you:[/bold]    (wake)")
+                        mouth.say("Yes?")
+                        last_spoke_at = time.time()
+                        continue
+                elif not awake:
+                    console.print(f"[dim]  (not addressed: {heard[:48]})[/dim]")
+                    continue
+
+            if len(heard.split()) < 2 and heard.lower() not in ("yes", "no", "stop",
+                                                               "confirm", "cancel"):
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
 
             result = agent.turn(heard)
+            last_spoke_at = time.time()
             took = time.perf_counter() - t0
             console.print(f"[bold green]nimbus:[/bold green] {result.text}"
                           f"   [dim]{took:.2f}s"
