@@ -181,6 +181,7 @@ class Agent:
             except Exception as e:  # noqa: BLE001 - telemetry must never block a turn
                 log.warning("trace store unavailable: %s", e)
         self._gate: dict[str, Any] = {}
+        self._direction = ""      # delivery instruction from vocal affect, per turn
 
     # ---------- helpers ----------
 
@@ -196,6 +197,12 @@ class Agent:
         # ones. Memory text is Class L, so this is the only place it may appear.
         if self._memory_context:
             system = f"{system}\n\n{self._memory_context}"
+        # Vocal affect (P9/S1) arrives as an instruction about DELIVERY and nothing
+        # else. It never names an emotion, never mentions that anything was measured,
+        # and never describes the person - see nimbus/affect.py for why. A model told
+        # "the user is angry" eventually says "I can tell you're angry".
+        if self._direction:
+            system = f"{system}\n\n{self._direction}"
         return ([{"role": "system", "content": system}] + self.history + (extra or []))
 
     @staticmethod
@@ -562,9 +569,14 @@ class Agent:
         except Exception as e:  # noqa: BLE001
             log.warning("could not record trace: %s", e)
 
-    def turn(self, text: str) -> TurnResult:
+    def turn(self, text: str, *, direction: str = "") -> TurnResult:
+        """`direction` is a delivery instruction, supplied by the caller that owns the
+        audio (the voice loop). It is a plain string about HOW to answer - never a
+        label, never a score, never anything about the person. Empty is the norm and
+        produces exactly today's behaviour."""
         started = time.perf_counter()
         self._gate = {}
+        self._direction = direction
         # A pending confirmation owns the next utterance completely. It must never be
         # routed to a model and answered conversationally - that is how "confirm"
         # becomes a chat message and a delete quietly never happens (or worse, does).

@@ -26,5 +26,11 @@ dependencies = [
 # scripts/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
 cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
 
+# Vocal affect (P9/S1). Optional because it pulls torch, which is larger than the
+# entire rest of Nimbus, and the feature is OFF by default. Nothing here is required
+# for a working assistant - nimbus/affect.py degrades to "no reading" if it is absent.
+#   uv pip install -e ".[affect]"
+affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2"]
+
 [tool.uv]
 python-preference = "managed"
