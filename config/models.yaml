@@ -30,8 +30,12 @@ as_of: 2026-08-01
 forbidden_prefixes: ["~"]      # proprietary models proxied through NIM: never, $0 rule
 
 tiers:
+  # `anthropic` is listed FIRST in deep on purpose, and costs nothing by default:
+  # Router.key_for returns None for a paid provider unless NIMBUS_ALLOW_PAID=1, so
+  # without that switch it is skipped exactly like a provider with no key. Turning it
+  # on raises the ceiling for reasoning and code; turning it off restores $0 exactly.
   fast:   [groq]
-  deep:   [nvidia_nim, ollama_cloud, openrouter, google_ai_studio, mistral]
+  deep:   [anthropic, nvidia_nim, ollama_cloud, openrouter, google_ai_studio, mistral]
   local:  [ollama_local]
 
 routes:
@@ -58,6 +62,8 @@ routes:
   # Depth. Reasoning models that ALSO call tools, so a hard question can still act.
   # nemotron-3-nano-omni-reasoning verified at 1,469ms with a correct tool call.
   reason:
+    # Skipped entirely unless NIMBUS_ALLOW_PAID=1 AND ANTHROPIC_API_KEY is set.
+    - {provider: anthropic,    model: claude-sonnet-5}
     - {provider: nvidia_nim,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
     - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
     - {provider: ollama_cloud, model: gpt-oss:120b}
@@ -70,6 +76,8 @@ routes:
   # back, but a model that cannot answer is not a first choice no matter how fast it
   # was the day I measured it. That is what ordering a route off a single sample buys.
   code:
+    # The one route where the gap between free and Claude is largest in practice.
+    - {provider: anthropic,    model: claude-sonnet-5}
     - {provider: ollama_cloud, model: gpt-oss:120b}
     - {provider: ollama_cloud, model: gpt-oss:20b}
     - {provider: groq,         model: llama-3.3-70b-versatile}

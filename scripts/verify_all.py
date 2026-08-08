@@ -83,6 +83,10 @@ OFFLINE = [
           "video tools reachable by voice, and unable to destroy anything"),
     Check("HUD server", ["scripts/test_hud_server.py"],
           "live state served to the window, and NOT reachable from the network"),
+    # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
+    # optional ceiling, and this asserts a stray key cannot switch it on.
+    Check("paid gate", ["scripts/test_paid_gate.py"],
+          "a stray ANTHROPIC_API_KEY can never start spending money"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.
@@ -161,3 +165,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

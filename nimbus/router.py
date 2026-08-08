@@ -47,7 +47,13 @@ KEY_VARS = {
     "mistral": "MISTRAL_API_KEY",
     "ollama_local": None,      # local server, no key
     "ollama_cloud": "OLLAMA_API_KEY",   # the HOSTED service - different thing, needs one
+    "anthropic": "ANTHROPIC_API_KEY",   # paid; also needs NIMBUS_ALLOW_PAID=1
 }
+
+# Providers that cost real money. A key alone is not consent: someone may have an
+# Anthropic key in .env for a different project entirely, and a voice assistant that
+# starts billing it because it happened to be there is a bug, not a feature.
+PAID_PROVIDERS = {"anthropic"}
 
 
 class NoProviderAvailable(RuntimeError):
@@ -93,6 +99,11 @@ class Router:
         # is checked first so only a DECLARED None means keyless.
         if provider not in KEY_VARS:
             log.warning("provider %s is not in KEY_VARS - treating as unavailable", provider)
+            return None
+        # A paid provider needs BOTH a key and an explicit switch. Without the switch
+        # it is invisible to the router, exactly as if no key existed - which is the
+        # behaviour that keeps $0-forever true by default rather than by discipline.
+        if provider in PAID_PROVIDERS and os.environ.get("NIMBUS_ALLOW_PAID") != "1":
             return None
         var = KEY_VARS[provider]
         if var is None:

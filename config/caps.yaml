@@ -4,6 +4,30 @@
 # These are PLACEHOLDERS: verify each before M2 coding starts (the burn table).
 as_of: 2026-07-30
 providers:
+  # THE ONLY PAID PROVIDER, AND IT IS OFF UNLESS YOU TURN IT ON TWICE.
+  #
+  # $0-forever is a hard premise, not a preference — it is enforced in
+  # forbidden_prefixes and in capability.Executor.usable. Claude is a paid API, so
+  # "use Claude" and "$0 forever" cannot both be unconditionally true.
+  #
+  # The resolution is to make the ceiling OPTIONAL and EXPLICIT rather than to weaken
+  # the premise. Two gates, both required:
+  #
+  #   ANTHROPIC_API_KEY   your own key, your own billing
+  #   NIMBUS_ALLOW_PAID=1 a deliberate switch, so a key sitting in .env for another
+  #                       project can never start spending money on its own
+  #
+  # Without both, this provider does not exist as far as the router is concerned —
+  # the same mechanism that already makes an unset provider inert. Nothing about the
+  # default install changes.
+  anthropic:
+    base_url: https://api.anthropic.com/v1
+    key_ref: env:ANTHROPIC_API_KEY
+    tier: paid-ceiling
+    pinned_model: claude-sonnet-5
+    cost: paid            # read by the ledger, and by anything that must refuse paid calls
+    caps: your-own-account
+
   groq:
     base_url: https://api.groq.com/openai/v1
     key_ref: keyring:nimbus/groq        # dev fallback: .env GROQ_API_KEY
