@@ -30,3 +30,7 @@ Nimbus Intelligence/
 data/
 *.db
 
+
+# Third-party code cloned for review. Never ours, never committed.
+quarantine/
+
