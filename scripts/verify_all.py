@@ -73,6 +73,8 @@ OFFLINE = [
     # gone red, because nothing was looking.
     Check("dependency CVEs", ["scripts/security_scan.py"],
           "no known CRITICAL or HIGH vulnerabilities in our dependencies"),
+    Check("capability routing", ["scripts/test_capability.py"],
+          "licence and cost block a route before it is chosen; invented steps dropped"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.
