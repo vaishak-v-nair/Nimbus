@@ -81,6 +81,8 @@ OFFLINE = [
           "third-party tools run out-of-process, bounded to the media workspace"),
     Check("media tools", ["scripts/test_media_tools.py"],
           "video tools reachable by voice, and unable to destroy anything"),
+    Check("HUD server", ["scripts/test_hud_server.py"],
+          "live state served to the window, and NOT reachable from the network"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.

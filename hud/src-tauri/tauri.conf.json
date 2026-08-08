@@ -1,0 +1,61 @@
+{
+  "build": {
+    "beforeDevCommand": "",
+    "beforeBuildCommand": "",
+    "devPath": "../src",
+    "distDir": "../src",
+    "withGlobalTauri": true
+  },
+  "package": {
+    "productName": "Nimbus HUD",
+    "version": "0.1.0"
+  },
+  "tauri": {
+    "allowlist": {
+      "all": false,
+      "shell": { "all": false, "open": false },
+      "window": {
+        "all": false,
+        "setSize": true,
+        "setPosition": true,
+        "setAlwaysOnTop": true,
+        "setIgnoreCursorEvents": true,
+        "startDragging": true,
+        "hide": true,
+        "show": true,
+        "close": true
+      },
+      "http": {
+        "all": false,
+        "request": true,
+        "scope": ["http://127.0.0.1:*/*"]
+      }
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Nimbus",
+        "width": 720,
+        "height": 86,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": false,
+        "focus": false,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src http://127.0.0.1:* http://localhost:*; font-src 'self' data:"
+    },
+    "bundle": {
+      "active": true,
+      "targets": ["msi", "nsis"],
+      "identifier": "dev.nimbus.hud",
+      "icon": ["icons/icon.ico"],
+      "windows": { "wix": { "language": "en-US" } }
+    }
+  }
+}

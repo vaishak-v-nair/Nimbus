@@ -37,6 +37,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 console = Console()
 
+from nimbus.tasks import classify  # noqa: E402
+from nimbus.traces import failover_depth  # noqa: E402
 from nimbus.wake import detect as wake_detect  # noqa: E402
 
 SR = 16_000
@@ -171,6 +173,8 @@ def main() -> int:
                     help="answer everything, no wake word (the old behaviour)")
     ap.add_argument("--follow-up-s", type=float, default=25.0,
                     help="seconds after a reply during which no wake word is needed")
+    ap.add_argument("--hud", action="store_true",
+                    help="serve live state on 127.0.0.1 for the HUD window")
     args = ap.parse_args()
 
     from dotenv import load_dotenv
@@ -214,6 +218,15 @@ def main() -> int:
     console.print(f"\n[bold]Nimbus[/bold] is listening. "
                   f"[dim]persona={args.persona or 'default'} · Ctrl-C to stop[/dim]\n")
 
+    # The HUD reads this over localhost rather than sharing the process, so the window
+    # can crash without taking the assistant down and the assistant can run headless.
+    from nimbus.hud_server import hud
+
+    if args.hud:
+        port = hud.start()
+        console.print(f"[dim]HUD serving on 127.0.0.1:{port} — run the window with "
+                      f"`cd hud && npm run tauri dev`[/dim]")
+
     hello = agent.greeting() or "I'm here."
 
     # Reminders that came due while Nimbus was not running. Late is not the same as
@@ -246,10 +259,12 @@ def main() -> int:
                 console.print(f"[bold green]nimbus:[/bold green] {ann.text}  [dim](background)[/dim]")
                 mouth.say(ann.text)
 
+            hud.set(status="idle", awake=(time.time() - last_spoke_at) < args.follow_up_s)
             audio = ear.listen()
             if audio is None or len(audio) < SR // 3:
                 continue
 
+            hud.set(status="listening")
             t0 = time.perf_counter()
             heard = st.transcribe(audio)
             if not heard:
@@ -282,8 +297,20 @@ def main() -> int:
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
 
+            hud.set(status="thinking", heard=heard, said="", tools=[],
+                    latency_ms=0.0, awake=True)
             result = agent.turn(heard)
             last_spoke_at = time.time()
+            hud.set(status="speaking", said=result.text or "",
+                    tools=[s.tool for s in result.steps],
+                    latency_ms=result.first_token_ms,
+                    provider=result.choice.provider if result.choice else "",
+                    model=result.choice.model if result.choice else "",
+                    failover_depth=(failover_depth(agent.router.models,
+                                                   classify(heard).value,
+                                                   result.choice.provider,
+                                                   result.choice.model)
+                                    if result.choice else None))
             took = time.perf_counter() - t0
             console.print(f"[bold green]nimbus:[/bold green] {result.text}"
                           f"   [dim]{took:.2f}s"

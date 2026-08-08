@@ -34,3 +34,8 @@ data/
 # Third-party code cloned for review. Never ours, never committed.
 quarantine/
 
+
+# Tauri build output and node deps for the HUD window
+hud/src-tauri/target/
+hud/node_modules/
+

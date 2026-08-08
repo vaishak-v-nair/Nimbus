@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nimbus</title>
+<style>
+/* ===================================================================
+   Nimbus HUD — A + B + D combined.
+
+     D · GLASS OVERLAY   the shell. Translucent, frameless, floats over your work.
+     B · WEATHER STATION the resting state. Calm, ambient, one orb, no numbers.
+     A · FLIGHT DECK     what it reveals. Route, latency vs budget, tools, ledger.
+
+   The combination is not three panels stitched together — it is ONE surface with
+   three depths. Idle it is B (almost nothing). Speaking it is D (a glass bar with a
+   sentence). Expanded it is A (the instrument). You only see the machinery when you
+   ask for it, which is what "instrument, not assistant" means in practice: the
+   readouts exist and are honest, but they do not shout at you all day.
+   =================================================================== */
+
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { background:transparent; overflow:hidden; user-select:none;
+             -webkit-user-select:none; }
+body { font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+       color:#e9eef4; }
+
+/* ---- D: the glass shell ------------------------------------------ */
+#bar {
+  position:relative; display:flex; align-items:center; gap:14px;
+  height:66px; margin:10px; padding:0 18px;
+  border-radius:16px;
+  background:rgba(20,24,32,.55);
+  border:1px solid rgba(255,255,255,.14);
+  box-shadow:0 10px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.07);
+  backdrop-filter:blur(20px) saturate(1.3);
+  transition:background .35s ease, border-color .35s ease;
+  -webkit-app-region:drag;
+}
+body.awake #bar { background:rgba(22,27,37,.72); border-color:rgba(120,200,255,.30); }
+body.expanded #bar { border-radius:16px 16px 0 0; }
+
+/* ---- B: the weather orb — the resting state ---------------------- */
+#orb { position:relative; width:20px; height:20px; border-radius:50%; flex:none;
+       transition:background .6s ease, box-shadow .6s ease; }
+#orb::after { content:""; position:absolute; inset:-7px; border-radius:50%;
+              border:1px solid currentColor; opacity:0; }
+body.listening #orb::after { animation:ripple 1.7s ease-out infinite; }
+@keyframes ripple { 0%{ transform:scale(.6); opacity:.55 } 100%{ transform:scale(1.5); opacity:0 } }
+
+/* Weather is the product's own metaphor for confidence, not decoration. */
+.w-clear     #orb { background:#7dd3fc; box-shadow:0 0 18px #7dd3fc88; color:#7dd3fc; }
+.w-gathering #orb { background:#22d3ee; box-shadow:0 0 20px #22d3eeaa; color:#22d3ee; }
+.w-overcast  #orb { background:#94a3b8; box-shadow:0 0 16px #94a3b877; color:#94a3b8; }
+.w-fog       #orb { background:#64748b; box-shadow:0 0 10px #64748b55; color:#64748b; }
+
+#weather { font-size:10px; letter-spacing:.16em; text-transform:uppercase;
+           color:#8fa3b8; flex:none; min-width:74px; }
+
+/* ---- the sentence ------------------------------------------------- */
+#said { flex:1; font-size:15px; font-weight:300; color:#f2f7fb; letter-spacing:-.005em;
+        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#said.quiet { color:#7d8fa3; font-size:13.5px; font-weight:400; }
+
+/* ---- A: the compact readouts, always present when awake ---------- */
+#dials { display:flex; align-items:center; gap:16px; flex:none;
+         font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; }
+.dial { text-align:right; }
+.dial .k { font-size:8.5px; letter-spacing:.15em; text-transform:uppercase; color:#64798f; }
+.dial .v { font-size:12px; color:#cfe0ee; margin-top:1px; }
+.dial .v.warn { color:#ffb020; }
+.dial .v.good { color:#3ddc84; }
+
+#lat { width:74px; }
+#latbar { height:3px; background:rgba(255,255,255,.10); border-radius:2px;
+          margin-top:4px; position:relative; overflow:hidden; }
+#latfill { position:absolute; inset:0 auto 0 0; width:0%; background:#3ddc84;
+           transition:width .4s ease, background .4s ease; }
+#latfill.over { background:#ff5f56; }
+
+#zero { font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; font-size:15px;
+        color:#3ddc84; flex:none; -webkit-app-region:no-drag; cursor:pointer; }
+
+/* ---- A: the full instrument, revealed on click ------------------- */
+#deck { margin:0 10px 10px; padding:14px 18px 16px;
+        border-radius:0 0 16px 16px;
+        background:rgba(14,17,23,.80);
+        border:1px solid rgba(255,255,255,.12); border-top:none;
+        backdrop-filter:blur(20px) saturate(1.2);
+        display:none; }
+body.expanded #deck { display:block; }
+
+.grid { display:grid; grid-template-columns:repeat(4,1fr); gap:1px;
+        background:rgba(255,255,255,.08); border-radius:8px; overflow:hidden; }
+.grid > div { background:rgba(14,17,23,.92); padding:9px 11px; }
+.grid .k { font-size:8.5px; letter-spacing:.15em; text-transform:uppercase; color:#64798f; }
+.grid .v { font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;
+           font-size:12.5px; color:#dce9f4; margin-top:3px;
+           white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+#log { margin-top:12px; font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;
+       font-size:11px; max-height:210px; overflow-y:auto; }
+#log::-webkit-scrollbar { width:6px; }
+#log::-webkit-scrollbar-thumb { background:#2a3340; border-radius:3px; }
+#log .r { display:grid; grid-template-columns:52px 1fr 118px 56px; gap:9px;
+          padding:3px 2px; border-bottom:1px solid rgba(255,255,255,.045); }
+#log .t { color:#546a80; }
+#log .u { color:#c3d4e3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#log .m { color:#6f8ba3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#log .c { color:#3ddc84; text-align:right; }
+
+#foot { display:flex; justify-content:space-between; align-items:baseline;
+        margin-top:11px; padding-top:9px; border-top:1px solid rgba(255,255,255,.09);
+        font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; font-size:10.5px;
+        color:#5d7governing; }
+#foot { color:#5d7288; }
+#foot b { color:#3ddc84; font-weight:400; font-size:13px; }
+
+#stale { display:none; font-size:10px; color:#ffb020; letter-spacing:.1em;
+         text-transform:uppercase; }
+body.stale #stale { display:block; }
+body.stale #orb { background:#475569 !important; box-shadow:none !important; }
+</style>
+</head>
+<body class="w-clear">
+
+  <div id="bar">
+    <div id="orb"></div>
+    <div id="weather">clear</div>
+    <div id="said" class="quiet">Nimbus is listening.</div>
+    <div id="stale">no signal</div>
+    <div id="dials">
+      <div class="dial" id="lat">
+        <div class="k">latency</div>
+        <div class="v" id="latv">—</div>
+        <div id="latbar"><div id="latfill"></div></div>
+      </div>
+      <div class="dial">
+        <div class="k">route</div>
+        <div class="v" id="route">—</div>
+      </div>
+    </div>
+    <div id="zero">$0.00</div>
+  </div>
+
+  <div id="deck">
+    <div class="grid">
+      <div><div class="k">Provider</div><div class="v" id="d-prov">—</div></div>
+      <div><div class="k">Model</div><div class="v" id="d-model">—</div></div>
+      <div><div class="k">Failover depth</div><div class="v" id="d-depth">—</div></div>
+      <div><div class="k">Tools fired</div><div class="v" id="d-tools">—</div></div>
+    </div>
+    <div id="log"></div>
+    <div id="foot">
+      <span id="f-left">— calls · — providers · 0 paid</span>
+      <span>session total <b id="f-cost">$0.0000</b></span>
+    </div>
+  </div>
+
+<script>
+// ---------------------------------------------------------------------------
+// One poller, one render. No framework: this window has to start instantly and
+// sit in memory all day next to Whisper and a 3B model, so every megabyte of
+// runtime it does not have is a megabyte the assistant does.
+
+const $ = (id) => document.getElementById(id);
+const invoke = window.__TAURI__ ? window.__TAURI__.invoke : null;
+
+let PORT = 8787;
+let expanded = false;
+let lastStatus = "idle";
+
+async function findPort() {
+  if (!invoke) return 8787;
+  try { return await invoke("hud_port"); } catch { return 8787; }
+}
+
+async function get(path) {
+  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+function setWeather(w) {
+  document.body.className = document.body.className
+    .replace(/\bw-\w+\b/g, "").trim();
+  document.body.classList.add(`w-${w || "clear"}`);
+}
+
+function renderState(s) {
+  document.body.classList.remove("stale");
+  setWeather(s.weather);
+  $("weather").textContent = s.weather;
+
+  document.body.classList.toggle("awake", !!s.awake || s.status !== "idle");
+  document.body.classList.toggle("listening", s.status === "listening");
+
+  // What it says, in priority order: its reply, then what it heard, then nothing.
+  // "Nimbus is listening." is the resting line, deliberately quiet — design B.
+  const line = s.said || s.heard || "";
+  $("said").textContent = line || "Nimbus is listening.";
+  $("said").classList.toggle("quiet", !line);
+
+  // A · the dials. Latency against its OWN tier budget, not a fixed number: a deep
+  // reasoning answer is allowed 2.5s and colouring it red would be a lie.
+  if (s.latency_ms > 0) {
+    $("latv").textContent = (s.latency_ms / 1000).toFixed(2) + "s";
+    const pct = Math.min(100, (s.latency_ms / (s.budget_ms || 2000)) * 100);
+    $("latfill").style.width = pct + "%";
+    $("latfill").classList.toggle("over", pct > 100);
+    $("latv").className = "v " + (pct > 100 ? "warn" : "good");
+  } else {
+    $("latv").textContent = "—"; $("latv").className = "v";
+    $("latfill").style.width = "0%";
+  }
+
+  $("route").textContent = s.model ? s.model.split("/").pop().slice(0, 14) : "—";
+  $("d-prov").textContent = s.provider || "—";
+  $("d-model").textContent = s.model || "—";
+  const d = s.failover_depth;
+  $("d-depth").textContent = d === null || d === undefined ? "—" : String(d);
+  // Depth 0 means the model we CHOSE answered. Anything else means the routing
+  // table is describing something other than what actually served you.
+  $("d-depth").className = "v " + (d === 0 ? "good" : d > 0 ? "warn" : "");
+  $("d-tools").textContent = (s.tools && s.tools.length) ? s.tools.join(", ") : "—";
+
+  // Idle: let clicks through to whatever is underneath. The bar earns the cursor
+  // only when it has something to say.
+  const busy = s.status !== "idle" || expanded;
+  if (invoke && busy !== (lastStatus !== "idle")) {
+    invoke("set_click_through", { ignore: !busy }).catch(() => {});
+  }
+  lastStatus = s.status;
+}
+
+function renderLedger(l) {
+  $("f-cost").textContent = "$" + Number(l.cost || 0).toFixed(4);
+  $("f-left").textContent =
+    `${l.calls || 0} calls · ${(l.providers || []).length} providers · ${l.paid_calls || 0} paid`;
+}
+
+function renderRecent(turns) {
+  $("log").innerHTML = (turns || []).map(t => {
+    const when = t.ts ? new Date(t.ts * 1000).toLocaleTimeString([], {
+      hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+    const model = (t.model || "").split("/").pop() || "—";
+    const tools = (t.tools || []).length ? ` · ${t.tools.join(",")}` : "";
+    return `<div class="r"><span class="t">${when}</span>` +
+           `<span class="u">${esc(t.heard || "")}</span>` +
+           `<span class="m">${esc(model)}${esc(tools)}</span>` +
+           `<span class="c">$0.0000</span></div>`;
+  }).join("");
+}
+
+const esc = (s) => String(s).replace(/[&<>"]/g,
+  c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+
+// Click the $0 to open the instrument. It is the most load-bearing number in the
+// product, so it is also the handle for the panel that proves it.
+$("zero").addEventListener("click", async () => {
+  expanded = !expanded;
+  document.body.classList.toggle("expanded", expanded);
+  if (invoke) {
+    await invoke("toggle_expanded", { expanded }).catch(() => {});
+    await invoke("set_click_through", { ignore: false }).catch(() => {});
+  }
+  if (expanded) refreshSlow();
+});
+
+async function tick() {
+  try {
+    renderState(await get("/state"));
+  } catch {
+    // A HUD showing a confident stale frame is worse than one admitting it is blind.
+    document.body.classList.add("stale");
+    $("said").textContent = "Nimbus isn't running.";
+    $("said").classList.add("quiet");
+  }
+}
+
+async function refreshSlow() {
+  try { renderLedger(await get("/ledger")); } catch {}
+  if (expanded) { try { renderRecent((await get("/recent")).turns); } catch {} }
+}
+
+(async () => {
+  PORT = await findPort();
+  await tick(); await refreshSlow();
+  // 4Hz is fast enough that a state change feels instant and slow enough to be free.
+  setInterval(tick, 250);
+  setInterval(refreshSlow, 5000);
+})();
+</script>
+</body>
+</html>
