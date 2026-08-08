@@ -83,15 +83,24 @@ def stage(name: str):
 _devices_shown = False
 
 
-def record_utterance() -> np.ndarray:
+def record_utterance(hands_free: bool = False) -> np.ndarray:
     # Once per process, not once per exchange. Printing 24 device lines before all 50
     # gate exchanges buries the only lines that matter.
     global _devices_shown
-    if not _devices_shown:
+    if not _devices_shown and not hands_free:
         console.print("\n[bold]Audio devices:[/bold]")
         console.print(sd.query_devices())
         _devices_shown = True
-    console.input("\n[bold green]Press Enter to arm the mic...[/bold green]")
+
+    # hands_free skips the Enter prompt and simply waits for speech. Two reasons it
+    # exists, and the second is the one that mattered: pressing Enter before every
+    # utterance is not how anyone uses an assistant, so the gate was measuring a
+    # ritual nobody performs — AND console.input() needs a terminal, which meant the
+    # gate could not run detached at all. Removing the prompt removes both.
+    if hands_free:
+        console.print("\n[bold green]listening — just talk[/bold green]")
+    else:
+        console.input("\n[bold green]Press Enter to arm the mic...[/bold green]")
 
     # SPEAK FOR AS LONG AS YOU LIKE. This used to record a fixed six seconds, which is
     # wrong in both directions at once: finish in two seconds and four seconds of

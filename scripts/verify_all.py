@@ -83,6 +83,9 @@ OFFLINE = [
           "video tools reachable by voice, and unable to destroy anything"),
     Check("HUD server", ["scripts/test_hud_server.py"],
           "live state served to the window, and NOT reachable from the network"),
+    # The difference between calling a tool and doing a task: going and looking.
+    Check("work loop", ["scripts/test_work_loop.py"],
+          "actions are VERIFIED by observation, never inferred from a return code"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

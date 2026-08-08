@@ -33,6 +33,7 @@ from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
 from .traces import Traces, Turn, failover_depth
+from .work import Done, Verdict, summary as work_summary, verify
 
 log = logging.getLogger("nimbus.agent")
 
@@ -182,6 +183,7 @@ class Agent:
                 log.warning("trace store unavailable: %s", e)
         self._gate: dict[str, Any] = {}
         self._direction = ""      # delivery instruction from vocal affect, per turn
+        self._checks_this_turn: list[Done] = []
 
     # ---------- helpers ----------
 
@@ -513,13 +515,23 @@ class Agent:
         # the details are in your reminders" having booked nothing at all. Claiming a
         # completed action that never happened is the worst failure this system can
         # have - worse than refusing, worse than being slow.
-        done = [s.tool for s in self._steps_this_turn if s.ok]
+        # VERIFIED, not merely called. `s.ok` means the tool returned without raising,
+        # which is a fact about an API and not about the world. A write that returned
+        # cleanly and produced no file is `ok` and did nothing. So the ledger now
+        # carries only steps that were OBSERVED to have taken effect, and names the
+        # unverified ones separately rather than folding them into either column.
+        done = [d.tool for d in self._checks_this_turn if d.trustworthy]
+        unsure = [d.tool for d in self._checks_this_turn
+                  if d.ran_ok and d.check.verdict is Verdict.UNKNOWN]
         # Phrase this as a CONSTRAINT, never as a sentence. The first version read
         # "You successfully used: web_search" and the model repeated it back to the user
         # verbatim - "I successfully used web_search." Anything quotable in an internal
         # note will eventually be quoted.
-        ledger = (f"(internal note, never mention tool names to the user: actions that "
-                  f"actually succeeded this turn = {done or 'NONE'})")
+        ledger = (f"(internal note, never mention tool names to the user: actions "
+                  f"VERIFIED to have taken effect = {done or 'NONE'}; actions that ran "
+                  f"but could NOT be verified = {unsure or 'NONE'}. Only claim the "
+                  f"verified ones as done. For the unverified ones say you tried but "
+                  f"could not confirm it.)")
         try:
             _c, said, _choice, _ms = self.router.chat_with_tools(
                 self._messages(scratch + [{
@@ -581,6 +593,7 @@ class Agent:
         started = time.perf_counter()
         self._gate = {}
         self._direction = direction
+        self._checks_this_turn = []
         # A pending confirmation owns the next utterance completely. It must never be
         # routed to a model and answered conversationally - that is how "confirm"
         # becomes a chat message and a delete quietly never happens (or worse, does).
@@ -678,6 +691,25 @@ class Agent:
                                   awaiting_confirmation=True)
 
             steps.append(Step(name, args, out.ok, out.result, out.error))
+
+            # VERIFY, by going and looking. Not by asking the model, which has no access
+            # to the filesystem, is reading its own previous message, and is agreeable
+            # by construction - the one witness in the room with a motive.
+            #
+            # This is the general form of a fix already made once: asked to book a
+            # flight, Nimbus said "I've booked a flight to Tokyo" having booked nothing.
+            # A step ledger fixed that instance. This checks every instance.
+            check = verify(name, args, out.result, out.ok)
+            self._checks_this_turn.append(Done(name, args, out.ok, out.result, check))
+            if check.verdict is Verdict.FAILED and out.ok:
+                # It RAN and did not take effect - the most dangerous shape, because
+                # the tool returned cleanly and only the world disagrees. Hand that
+                # back so the model can try something else rather than report success.
+                scratch.append({"role": "user", "content":
+                                f"That did not take effect: {check.detail}. "
+                                f"Try a different way, or say plainly that you could "
+                                f"not do it. Do not claim it worked."})
+                continue
 
             # Notice repetition. Three of the same action is the point at which a person
             # would say "can you just do this automatically?" - so Nimbus says it first.

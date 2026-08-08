@@ -245,7 +245,7 @@ def run_echo_test(n: int, *, half_duplex: bool = False) -> None:
         console.print(f"  {i+1:>2}/{n}  peak {peak:.3f}  {mark}  {text[:50]!r}")
 
 
-def run_exchanges(rows: list[dict]) -> None:
+def run_exchanges(rows: list[dict], hands_free: bool = False) -> None:
     """Measure the REAL assistant, not a stripped-down one.
 
     This used to call smoke_test.ask_llm() — a bare LLM call with no tools, no memory
@@ -281,7 +281,7 @@ def run_exchanges(rows: list[dict]) -> None:
         console.print(f"\n[bold cyan]{i+1}/{TARGET_EXCHANGES}[/bold cyan]  "
                       f"suggestion (say anything): [bold]{suggestion}[/bold]")
         st.timings.clear()
-        audio = st.record_utterance()
+        audio = st.record_utterance(hands_free=hands_free)
         text = st.transcribe(audio)
         if not text:
             console.print("[yellow]nothing heard — retrying this one[/yellow]")
@@ -327,6 +327,8 @@ def main() -> int:
     ap.add_argument("--echo-test", action="store_true")
     ap.add_argument("--half-duplex", action="store_true",
                     help="mute the mic during playback — what nimbus_live.py does")
+    ap.add_argument("--hands-free", action="store_true",
+                    help="no Enter between exchanges — just talk")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("-n", type=int, default=ECHO_EXCHANGES, help="echo trials")
@@ -346,7 +348,7 @@ def main() -> int:
         run_echo_test(args.n, half_duplex=args.half_duplex)
     else:
         try:
-            run_exchanges(load())
+            run_exchanges(load(), args.hands_free)
         except KeyboardInterrupt:
             console.print("\n[yellow]stopped — progress saved, rerun to continue[/yellow]")
 
