@@ -65,6 +65,12 @@ def for_speech(text: str) -> str:
     t = re.sub(r"^\s*[-*+]\s+", "", t, flags=re.M)            # bullets
     t = re.sub(r"^\s*\d+\.\s+", "", t, flags=re.M)            # numbered lists
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)            # links -> label
+    # Reopen sentences a model glued shut ("2026.Anything else"). Without the space
+    # the splitter treats both as one sentence and TTS reads a fused non-word.
+    # A capital letter AFTER the mark is the tell: decimals (3.14) and versions
+    # (v2.5) are followed by digits, and abbreviations (U.S.A) are preceded by
+    # capitals, so neither can match.
+    t = re.sub(r"(?<=[a-z0-9])([.!?])(?=[A-Z])", r"\1 ", t)
     return re.sub(r"\s+", " ", t).strip()
 
 

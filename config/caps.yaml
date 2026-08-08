@@ -34,11 +34,16 @@ providers:
     tier: fast-free
     pinned_model: llama-3.3-70b-versatile  # re-verify tool-call support at M2
     caps: verify-at-m2                      # per-model RPM/RPD from console.groq.com/docs
+  # The key sat in .env from day one while the provider served nothing: the base_url
+  # pointed at the native API root, and every OpenAI-style call 404'd. Google's
+  # OpenAI-compatible surface lives under /v1beta/openai - with that path, the same
+  # key reaches the Gemini 2.5 family on the free tier. An entire frontier lab was
+  # one URL path away the whole time.
   google_ai_studio:
-    base_url: https://generativelanguage.googleapis.com
-    key_ref: keyring:nimbus/google
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    key_ref: env:GOOGLE_AI_STUDIO_KEY
     tier: deep-free
-    pinned_model: gemini-flash-free        # re-verify exact free model id at M2
+    pinned_model: gemini-2.5-flash
     caps: verify-at-m2
   openrouter:
     base_url: https://openrouter.ai/api/v1

@@ -72,9 +72,17 @@ def main() -> int:
                     {"task": "chat", "provider": "nope", "model": "nope",
                      "to_position": 0}),
             "model is not in that route")
+    # Derive the fixture from the LIVE route rather than naming a model. The first
+    # version hardcoded llama-3.1-8b-instant and broke the day the chat table was
+    # re-censused - failing the mechanism because the furniture moved. This test is
+    # about what the applier may DO, not about which model is second this week.
+    import yaml
+    live = yaml.safe_load((ROOT / "config/models.yaml").read_text(encoding="utf-8"))
+    second = live["routes"]["chat"][1]
+
     refuses(a, Edit("reorder_route", "config/models.yaml",
-                    {"task": "chat", "provider": "groq",
-                     "model": "llama-3.1-8b-instant", "to_position": 99}),
+                    {"task": "chat", "provider": second["provider"],
+                     "model": second["model"], "to_position": 99}),
             "position outside the route")
     refuses(a, Edit("set_scalar", "config/models.yaml",
                     {"section": "routes", "key": "chat", "value": 1}),
@@ -88,9 +96,9 @@ def main() -> int:
 
     # ---- the one thing it SHOULD do -------------------------------------
     ok_edit = Edit("reorder_route", "config/models.yaml",
-                   {"task": "chat", "provider": "groq",
-                    "model": "llama-3.1-8b-instant", "to_position": 0},
-                   why="groq/llama-3.3-70b served 0 of 60 turns; the 8b answered in 110ms")
+                   {"task": "chat", "provider": second["provider"],
+                    "model": second["model"], "to_position": 0},
+                   why="the current runner-up outperformed the leader in traces")
     out = a.apply(ok_edit)
     check("would have moved" in out and "chat" in out,
           f"applies a valid reorder in dry run: {out}")

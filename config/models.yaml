@@ -25,7 +25,7 @@
 #     sitting unused because I assumed rather than checked.
 #   - A COMMAND does not need a 70B. It needs a correct tool call, fast, and the 8B
 #     does it in a third of the time. Size was standing in for capability.
-as_of: 2026-08-01
+as_of: 2026-08-08
 
 forbidden_prefixes: ["~"]      # proprietary models proxied through NIM: never, $0 rule
 
@@ -38,58 +38,82 @@ tiers:
   deep:   [anthropic, nvidia_nim, ollama_cloud, openrouter, google_ai_studio, mistral]
   local:  [ollama_local]
 
+# RE-CENSUSED 2026-08-08, after "it is still a dumb model with zero sense". The
+# complaint was correct and the cause was measurable: chat was served by llama-3.3-70b
+# (late 2024) while the same keys reached Gemini 3.5 (Google), gpt-oss-120b (OpenAI's
+# open frontier model, tool call in 437ms ON GROQ), and nemotron-3-ultra-550b (NVIDIA)
+# - all free, all sitting unrouted. The Google key had NEVER served a turn: its
+# base_url lacked the /v1beta/openai path, so every call 404'd and the failover
+# quietly ate it. An entire frontier lab was one URL path away.
+#
+# Probed 2026-08-08 with real tool calls (chat / tool):
+#    673 /   692 ms  google/gemini-3.5-flash-lite        TOOL OK  <- smart AND fast
+#   1278 /   437 ms  groq/gpt-oss-120b                   TOOL OK  <- OpenAI brain, Groq speed
+#   2522 /  1169 ms  google/gemini-3.5-flash             TOOL OK
+#   1385 /  3957 ms  nvidia_nim/nemotron-3-ultra-550b    TOOL OK  <- 550B, free
+#   1538 /  8922 ms  openrouter/nemotron-3-ultra:free    TOOL OK  (slow leg, keep last)
+#      dead: every Kimi serving (403 subscription on Ollama Cloud, 404 on NIM),
+#      glm-5.2 / step-3.7 / deepseek-v4 on NIM (timeouts), all Ollama Cloud
+#      frontier models (paywalled). $0 is a hard premise: a route that needs a
+#      card is not a route, however good the model behind it.
 routes:
-  # Conversation. Speed IS the product here, and the 70B's extra quality is audible in
-  # phrasing. Both Groq models measured ~110ms to first response.
+  # Conversation. The tradeoff CHANGED here: llama-70b answers in 125ms and sounds
+  # like 2024; gemini-3.5-flash-lite answers in ~700ms and sounds like a person.
+  # Half a second buys the brain, and the turn deadline caps the tail either way.
+  # Groq stays second so a Google 429 degrades to fast-and-plainer, never to silence.
   chat:
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: groq,         model: llama-3.1-8b-instant}
-    - {provider: ollama_cloud, model: gemma4:31b}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: groq,             model: llama-3.3-70b-versatile}
+    - {provider: google_ai_studio, model: gemini-3.5-flash}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: ollama_cloud,     model: gemma4:31b}
+    - {provider: ollama_local,     model: qwen2.5:3b}
 
-  # Actions. Ranked by MEASURED tool-calling speed, not by parameter count. The 8B is
-  # first because it was correct and 3x faster - a reminder does not need a big brain,
-  # it needs the right JSON quickly.
+  # Actions. Ranked by MEASURED tool-calling speed AND correctness. The 8B stays
+  # first: a reminder needs the right JSON quickly, not a worldview. gpt-oss-120b
+  # is second - 437ms to a correct call, so the smart model is now also nearly the
+  # fastest one, which was not true of any model in the previous table.
   command:
-    - {provider: groq,         model: llama-3.1-8b-instant}
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
-    - {provider: ollama_cloud, model: gemma4:31b}
-    - {provider: ollama_cloud, model: gpt-oss:20b}
-    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}   # demoted, see `code`
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: groq,             model: llama-3.1-8b-instant}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: groq,             model: llama-3.3-70b-versatile}
+    - {provider: nvidia_nim,       model: nvidia/llama-3.3-nemotron-super-49b-v1}
+    - {provider: ollama_cloud,     model: gemma4:31b}
+    - {provider: ollama_local,     model: qwen2.5:3b}
 
   # Depth. Reasoning models that ALSO call tools, so a hard question can still act.
-  # nemotron-3-nano-omni-reasoning verified at 1,469ms with a correct tool call.
   reason:
     # Skipped entirely unless NIMBUS_ALLOW_PAID=1 AND ANTHROPIC_API_KEY is set.
-    - {provider: anthropic,    model: claude-sonnet-5}
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
-    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1}
-    - {provider: ollama_cloud, model: gpt-oss:120b}
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: anthropic,        model: claude-sonnet-5}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: nvidia_nim,       model: nvidia/nemotron-3-ultra-550b-a55b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash}
+    - {provider: nvidia_nim,       model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
+    - {provider: openrouter,       model: nvidia/nemotron-3-ultra-550b-a55b:free}
+    - {provider: ollama_cloud,     model: gpt-oss:120b}
+    - {provider: ollama_local,     model: qwen2.5:3b}
 
-  # Code. laguna-xs led this route on one 560ms sample and has since returned 503
-  # ResourceExhausted on every attempt, across two machines and two days - NIM is not
-  # serving it on the free tier. It stays in the chain because capacity errors do come
-  # back, but a model that cannot answer is not a first choice no matter how fast it
-  # was the day I measured it. That is what ordering a route off a single sample buys.
+  # Code. The one route where the gap between free and Claude is largest in practice.
   code:
-    # The one route where the gap between free and Claude is largest in practice.
-    - {provider: anthropic,    model: claude-sonnet-5}
-    - {provider: ollama_cloud, model: gpt-oss:120b}
-    - {provider: ollama_cloud, model: gpt-oss:20b}
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: poolside/laguna-xs-2.1}   # 503 since 2026-08-01
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: anthropic,        model: claude-sonnet-5}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash}
+    - {provider: ollama_cloud,     model: gpt-oss:120b}
+    - {provider: ollama_cloud,     model: gpt-oss:20b}
+    - {provider: groq,             model: llama-3.3-70b-versatile}
+    - {provider: ollama_local,     model: qwen2.5:3b}
 
-  # Long input, short output. Context window matters more than brilliance, so stay fast.
+  # Long input, short output. Context window matters more than brilliance - and the
+  # Gemini free tier carries a 1M-token window, which nothing else in this file
+  # approaches. This is the route where the Google key earns its keep twice.
   summarize:
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: groq,         model: llama-3.1-8b-instant}
-    - {provider: ollama_cloud, model: gemma4:31b}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: google_ai_studio, model: gemini-3.5-flash}
+    - {provider: groq,             model: llama-3.3-70b-versatile}
+    - {provider: groq,             model: llama-3.1-8b-instant}
+    - {provider: ollama_cloud,     model: gemma4:31b}
+    - {provider: ollama_local,     model: qwen2.5:3b}
 
 # Every task class now has candidates on THREE independent providers plus a local floor.
 # That is standing risk R5 answered with configuration: if Groq changes its free terms
