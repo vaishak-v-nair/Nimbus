@@ -98,7 +98,7 @@ def run(c: Check) -> tuple[bool, float, str]:
     t0 = time.perf_counter()
     try:
         r = subprocess.run([sys.executable, "-X", "utf8", *c.argv],
-                           cwd=ROOT, capture_output=True, text=True, timeout=3600)
+                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
     except subprocess.TimeoutExpired:
         return False, (time.perf_counter() - t0), "timed out"
     took = time.perf_counter() - t0

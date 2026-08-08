@@ -48,7 +48,7 @@ def _launch_command() -> str:
 def install() -> int:
     cmd = _launch_command()
     r = subprocess.run(["reg", "add", RUN_KEY, "/v", VALUE, "/t", "REG_SZ",
-                        "/d", cmd, "/f"], capture_output=True, text=True)
+                        "/d", cmd, "/f"], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         console.print(f"[red]could not write the Run key:[/red] {r.stderr.strip()}")
         return 1
@@ -60,7 +60,7 @@ def install() -> int:
 
 def uninstall() -> int:
     r = subprocess.run(["reg", "delete", RUN_KEY, "/v", VALUE, "/f"],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode and "cannot find" not in (r.stderr or "").lower():
         console.print(f"[red]{r.stderr.strip()}[/red]")
         return 1
@@ -70,7 +70,7 @@ def uninstall() -> int:
 
 def status() -> int:
     r = subprocess.run(["reg", "query", RUN_KEY, "/v", VALUE],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode == 0:
         line = next((ln.strip() for ln in r.stdout.splitlines() if VALUE in ln), "")
         console.print(f"[green]in startup[/green]  [dim]{line}[/dim]")

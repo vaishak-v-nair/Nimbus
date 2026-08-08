@@ -83,11 +83,11 @@ def main() -> int:
             venv = ENVS / repo.replace("/", "__")
             console.print(f"[{i}/{len(targets)}] {repo} — python")
             subprocess.run(["uv", "venv", str(venv), "--quiet"],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
             py = venv / "Scripts" / "python.exe"
             try:
                 r = subprocess.run(["uv", "pip", "install", "--python", str(py), *target],
-                                   capture_output=True, text=True, timeout=args.timeout)
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=args.timeout)
                 ok = r.returncode == 0
                 note = (r.stderr or r.stdout or "").strip().splitlines()
                 note = note[-1][:90] if note else ""
@@ -97,7 +97,7 @@ def main() -> int:
             console.print(f"[{i}/{len(targets)}] {repo} — node (--ignore-scripts)")
             try:
                 r = subprocess.run(["npm", "install", "--ignore-scripts", "--no-audit",
-                                    "--no-fund"], cwd=d, capture_output=True, text=True,
+                                    "--no-fund"], cwd=d, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                    timeout=args.timeout, shell=True)
                 ok = r.returncode == 0
                 note = (r.stderr or "").strip().splitlines()

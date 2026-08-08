@@ -52,7 +52,7 @@ def run(trivy: str, scanners: str, severity: str) -> dict:
     r = subprocess.run(
         [trivy, "fs", "--scanners", scanners, "--severity", severity,
          "--skip-dirs", SKIP, "--quiet", "--format", "json", "."],
-        cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
     if r.returncode != 0 and not r.stdout.strip():
         console.print(f"[red]trivy failed:[/red] {r.stderr.strip()[:300]}")
         return {}

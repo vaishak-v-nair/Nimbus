@@ -64,7 +64,7 @@ class SingleInstance:
             import subprocess
             try:
                 out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-                                     capture_output=True, text=True, timeout=10).stdout
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10).stdout
             except Exception:  # noqa: BLE001
                 return False          # cannot tell; assume dead rather than lock forever
             return str(pid) in out

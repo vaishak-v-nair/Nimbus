@@ -269,7 +269,7 @@ def run_command(command: str) -> dict:
         raise PermissionError("I won't run that one.")
     try:
         r = subprocess.run(command, cwd=root, shell=True, capture_output=True,
-                           text=True, timeout=COMMAND_TIMEOUT)
+                           text=True, encoding="utf-8", errors="replace", timeout=COMMAND_TIMEOUT)
     except subprocess.TimeoutExpired:
         return {"command": command, "timed_out": True,
                 "note": f"still running after {COMMAND_TIMEOUT}s, so I stopped it"}

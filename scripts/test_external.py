@@ -45,7 +45,7 @@ def make_video(path: Path, seconds: int = 6) -> bool:
         [ff, "-y", "-f", "lavfi", "-i", f"testsrc=size=640x360:rate=24:duration={seconds}",
          "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
-         str(path)], capture_output=True, text=True, timeout=180)
+         str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
     return r.returncode == 0 and path.is_file()
 
 

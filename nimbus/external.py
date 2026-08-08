@@ -218,7 +218,7 @@ class ExternalRunner:
             path = f.name
         try:
             r = subprocess.run([str(self.python), path, *args],
-                               capture_output=True, text=True, timeout=self.timeout)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=self.timeout)
             return r.returncode == 0, (r.stdout or "").strip(), (r.stderr or "").strip()
         finally:
             try:

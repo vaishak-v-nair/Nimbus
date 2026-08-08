@@ -99,7 +99,7 @@ class BenchmarkGate:
         if self.limit:
             cmd += ["--limit", str(self.limit)]
         try:
-            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=3600)
+            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
         except subprocess.TimeoutExpired:
             log.warning("eval timed out")
             return None
@@ -145,7 +145,7 @@ class BenchmarkGate:
             r = subprocess.run(
                 [sys.executable, "-X", "utf8", str(ROOT / "scripts" / "gate_m3.py"),
                  "--safety-only"],
-                cwd=ROOT, capture_output=True, text=True, timeout=900)
+                cwd=ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
         except subprocess.TimeoutExpired:
             return False, "safety gate timed out"
         out = (r.stdout or "") + (r.stderr or "")
