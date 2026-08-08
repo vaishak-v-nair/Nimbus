@@ -24,11 +24,6 @@
         "hide": true,
         "show": true,
         "close": true
-      },
-      "http": {
-        "all": false,
-        "request": true,
-        "scope": ["http://127.0.0.1:*/*"]
       }
     },
     "windows": [
