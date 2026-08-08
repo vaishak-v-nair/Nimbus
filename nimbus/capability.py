@@ -202,9 +202,13 @@ _c("edit_files", "Read and change files in a declared workspace",
 # --- capabilities the 58 repos supply, that Nimbus does not have -------------
 # Every one is EXTERNAL: invoked as a subprocess, never imported. That is what keeps a
 # GPL editor and an unmaintained lip-sync model from becoming our problem.
-_c("edit_video", "Cut, concatenate, overlay video programmatically",
+_c("edit_video", "Trim, join, resize, extract audio, grab a frame from a video",
    Executor("moviepy", Kind.EXTERNAL, Licence.PERMISSIVE, "free",
-            "quarantine/Zulko__moviepy", notes="MIT"))
+            "quarantine/Zulko__moviepy",
+            notes="MIT. EXECUTABLE — nimbus.external.ExternalRunner, own interpreter, "
+                  "own process, paths bounded to NIMBUS_MEDIA, typed operations only. "
+                  "The model chooses an operation and supplies numbers; it never "
+                  "writes code."))
 
 _c("select_clips", "Choose the interesting segments from long footage",
    Executor("funclip", Kind.EXTERNAL, Licence.PERMISSIVE, "free",

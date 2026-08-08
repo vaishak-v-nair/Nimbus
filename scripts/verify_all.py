@@ -75,6 +75,10 @@ OFFLINE = [
           "no known CRITICAL or HIGH vulnerabilities in our dependencies"),
     Check("capability routing", ["scripts/test_capability.py"],
           "licence and cost block a route before it is chosen; invented steps dropped"),
+    # Runs real moviepy on a real generated video. Offline because it needs no network
+    # and no keys — only the quarantined venv, which is a local fact like any other.
+    Check("external execution", ["scripts/test_external.py"],
+          "third-party tools run out-of-process, bounded to the media workspace"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.
