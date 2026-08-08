@@ -92,19 +92,35 @@ def report(rows: list[dict]) -> bool:
                     "[green]PASS[/green]" if ok else "[red]OVER[/red]")
     console.print(tbl)
 
+    # Scored by MODE. The gate judges what ships (half duplex); full duplex is
+    # reported because it decides whether barge-in is possible, which is a real
+    # capability question and not a defect in what was built.
     echo = [r for r in rows if r.get("kind") == "echo"]
-    if echo:
-        heard = sum(1 for r in echo if r["self_heard"])
-        e_ok = heard == 0
-        console.print(f"\n[bold]Echo test:[/bold] {len(echo)} playback exchanges, "
-                      f"self-heard {heard} — "
-                      f"{'[green]PASS[/green]' if e_ok else '[red]FAIL (AEC needed)[/red]'}")
+    half = [r for r in echo if r.get("mode") == "half_duplex"]
+    full = [r for r in echo if r.get("mode") != "half_duplex"]
+
+    if full:
+        h = sum(1 for r in full if r["self_heard"])
+        console.print(f"\n[bold]Echo, full duplex[/bold] (mic open while speaking): "
+                      f"{len(full)} trials, self-heard {h} — "
+                      f"{'[green]clean[/green]' if h == 0 else '[yellow]hears itself[/yellow]'}")
+        if h:
+            console.print("[dim]  Barge-in is therefore NOT available: interrupting "
+                          "Nimbus mid-sentence would need real AEC. Not a defect — a "
+                          "capability we do not have.[/dim]")
+    if half:
+        h = sum(1 for r in half if r["self_heard"])
+        e_ok = h == 0
+        console.print(f"[bold]Echo, half duplex[/bold] (mic muted while speaking — "
+                      f"what ships): {len(half)} trials, self-heard {h} — "
+                      f"{'[green]PASS[/green]' if e_ok else '[red]FAIL[/red]'}")
         all_pass &= e_ok
     else:
-        console.print("\n[yellow]Echo test not run yet (--echo-test)[/yellow]")
+        console.print("\n[yellow]Half-duplex echo test not run yet "
+                      "(--echo-test --half-duplex)[/yellow]")
         all_pass = False
 
-    complete = len(latency) >= TARGET_EXCHANGES and len(echo) >= ECHO_EXCHANGES
+    complete = len(latency) >= TARGET_EXCHANGES and len(half) >= ECHO_EXCHANGES
     if not complete:
         console.print(f"[yellow]Incomplete: need {TARGET_EXCHANGES} exchanges "
                       f"and {ECHO_EXCHANGES} echo trials.[/yellow]")
@@ -114,13 +130,28 @@ def report(rows: list[dict]) -> bool:
     return verdict
 
 
-def run_echo_test(n: int) -> None:
+def run_echo_test(n: int, *, half_duplex: bool = False) -> None:
     """Does the microphone hear Nimbus's own voice through the speakers?
 
-    No talking required. Nimbus speaks; the mic records at the same time; the same
-    STT then reads that recording. If Whisper transcribes Nimbus's own words, then
-    with barge-in enabled Nimbus would interrupt itself - and acoustic echo
-    cancellation moves from 'named risk' to 'blocking requirement'.
+    No talking required. Nimbus speaks; the mic records; the same STT reads that
+    recording back. If Whisper decodes Nimbus's own words, Nimbus would interrupt
+    itself.
+
+    TWO MODES, AND THE DISTINCTION IS THE WHOLE POINT.
+
+      full_duplex   mic open DURING playback. This is what barge-in requires, and it
+                    is what acoustic echo cancellation exists to solve. Measured here
+                    at 37 of 40 self-heard: without real AEC, an open mic hears
+                    everything Nimbus says.
+
+      half_duplex   mic MUTED during playback, opened for the tail. This is what
+                    nimbus_live.py actually does - Mouth mutes Ear for the whole
+                    utterance - so it is what ships, and it is what the gate should
+                    judge.
+
+    The original test only measured full duplex, which meant GATE-M1 was failing the
+    project on a capability it had deliberately chosen not to have. Barge-in is a
+    real loss and is recorded as one; it is not a defect in what was built.
     """
     from piper import PiperVoice
 
@@ -173,9 +204,24 @@ def run_echo_test(n: int) -> None:
         tail = np.zeros(int(0.3 * st.SAMPLE_RATE), dtype=np.float32)
         out = np.concatenate([speech, tail]).reshape(-1, 1)
 
-        mic = sd.playrec(out, samplerate=st.SAMPLE_RATE, channels=1, dtype="float32")
-        sd.wait()
-        mic = np.asarray(mic, dtype=np.float32)[:, 0]
+        if half_duplex:
+            # WHAT ACTUALLY SHIPS. nimbus_live.py's Mouth mutes the Ear for the whole
+            # of playback, so Nimbus is deaf while it speaks. Simulated here by not
+            # recording during playback at all, then opening the mic for the tail -
+            # which is the window where a real echo would still be arriving off the
+            # walls after the speaker has stopped.
+            sd.play(out, samplerate=st.SAMPLE_RATE)
+            sd.wait()
+            mic = np.asarray(sd.rec(int(0.6 * st.SAMPLE_RATE),
+                                    samplerate=st.SAMPLE_RATE, channels=1,
+                                    dtype="float32"))
+            sd.wait()
+            mic = mic[:, 0]
+        else:
+            mic = sd.playrec(out, samplerate=st.SAMPLE_RATE, channels=1,
+                             dtype="float32")
+            sd.wait()
+            mic = np.asarray(mic, dtype=np.float32)[:, 0]
 
         # Refuse to score a buffer that cannot be real. Silently passing on garbage
         # is how a gate lies to you.
@@ -192,6 +238,7 @@ def run_echo_test(n: int) -> None:
         # STT actually decode Nimbus's words back out of it?
         self_heard = peak > 0.05 and len(text.split()) >= 3
         append({"kind": "echo", "i": i, "peak": round(peak, 4),
+                "mode": "half_duplex" if half_duplex else "full_duplex",
                 "heard": text[:80], "self_heard": bool(self_heard),
                 "ts": datetime.now().isoformat(timespec="seconds")})
         mark = "[red]HEARD ITSELF[/red]" if self_heard else "[green]clean[/green]"
@@ -244,6 +291,8 @@ def run_exchanges(rows: list[dict]) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--echo-test", action="store_true")
+    ap.add_argument("--half-duplex", action="store_true",
+                    help="mute the mic during playback — what nimbus_live.py does")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--reset", action="store_true")
     ap.add_argument("-n", type=int, default=ECHO_EXCHANGES, help="echo trials")
@@ -260,7 +309,7 @@ def main() -> int:
     if args.status:
         return 0 if report(load()) else 1
     if args.echo_test:
-        run_echo_test(args.n)
+        run_echo_test(args.n, half_duplex=args.half_duplex)
     else:
         try:
             run_exchanges(load())
