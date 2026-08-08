@@ -134,13 +134,20 @@ class Ear:
 
 
 class Mouth:
-    """Piper, streamed sentence by sentence, with the mic deaf throughout."""
+    """The voice, streamed sentence by sentence, with the mic deaf throughout.
 
-    def __init__(self, ear: Ear, voice: str = "en_US-lessac-medium") -> None:
-        from piper import PiperVoice
+    Loading is delegated to smoke_test._load_voice rather than duplicated here. This
+    class used to construct PiperVoice directly, which meant switching the persona to
+    a Kokoro voice would have had it look for "models/kokoro:af_heart.onnx" and fail —
+    the same shape as the endpointing bug, where two copies of one job drifted apart
+    and only one of them got fixed.
+    """
 
-        self.voice = PiperVoice.load(str(ROOT / "models" / f"{voice}.onnx"))
-        self.sr = self.voice.config.sample_rate
+    def __init__(self, ear: Ear, voice: str = "kokoro:af_heart") -> None:
+        import smoke_test as st
+
+        self.render, self.sr = st._load_voice(voice)
+        self.name = voice
         self.ear = ear
 
     def say(self, text: str) -> None:
@@ -152,11 +159,17 @@ class Mouth:
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
         self.ear.mute(True)
         try:
-            for s in sentences:
-                pcm = b"".join(c.audio_int16_bytes for c in self.voice.synthesize(s))
-                audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-                sd.play(audio, self.sr)
+            # Synthesise the FIRST sentence, start it playing, then synthesise the rest
+            # while it plays. Time-to-first-audio must not grow with the length of the
+            # answer — which matters far more with Kokoro at ~1.5s a sentence than it
+            # did with Piper at 160ms.
+            first = self.render(sentences[0])
+            sd.play(first, self.sr)
+            for s in sentences[1:]:
+                chunk = self.render(s)      # rendered while the previous one plays
                 sd.wait()
+                sd.play(chunk, self.sr)
+            sd.wait()
         finally:
             time.sleep(0.25)          # let the room settle before trusting the mic again
             self.ear.mute(False)

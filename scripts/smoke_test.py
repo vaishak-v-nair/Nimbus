@@ -385,18 +385,79 @@ def ask_llm(text: str) -> str | None:
     return answer.text or None
 
 
-def speak(text: str) -> None:
-    # Piper won the 2026-07-30 TTS bake-off on this CPU: ~1s/sentence warm vs
-    # Kokoro's 2.4-7.7s (and Kokoro's ConvTranspose op crashes under DirectML).
-    voice_path = MODELS / os.environ.get("SMOKE_TTS_VOICE", "en_US-lessac-medium.onnx")
-    if not voice_path.exists():
-        console.print("[yellow]TTS skipped: run setup.ps1 to download the Piper voice[/yellow]")
-        return
+_tts_cache: dict[str, tuple] = {}
+
+
+def _load_voice(name: str) -> tuple:
+    """Return (render_fn, sample_rate) for a voice name, loaded once per process.
+
+    Two engines, chosen by the name rather than by a flag:
+
+      kokoro:<voice>   the natural one. ~1,255ms a line, 2.8x realtime.
+      <piper-voice>    the fast one. ~171ms a line, 21x realtime.
+
+    Kokoro was REJECTED here on 2026-07-30 at 2,369-7,680ms on CPU, and that was
+    true. Installing CUDA for Whisper gave onnxruntime a working GPU provider and
+    the same model now runs at ~1,255ms. A measurement is true about a
+    CONFIGURATION, not about a model — this is the second time in this project a
+    settled decision was overturned by a change somewhere else entirely.
+
+    The model is cached per process because loading it costs far more than using it,
+    and a voice assistant that reloads its voice every sentence is the same bug the
+    Whisper path had (36,539ms first call against 582ms cached).
+    """
+    if name in _tts_cache:
+        return _tts_cache[name]
+
+    if name.startswith("kokoro:"):
+        from kokoro_onnx import Kokoro
+
+        voice_id = name.split(":", 1)[1] or "af_heart"
+        with stage("tts_model_load (excluded from budget)"):
+            k = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
+        # Validate the voice HERE, not at synthesis time. Kokoro loads happily with a
+        # bad voice id and only raises when you ask it to speak - which means the
+        # fallback never fires and the assistant goes mute mid-sentence instead of
+        # quietly using Piper. Fail at load, where there is still a way out.
+        available = getattr(k, "voices", None) or []
+        if available and voice_id not in available:
+            raise ValueError(f"kokoro voice {voice_id!r} not available "
+                             f"(have: {', '.join(sorted(available)[:6])}…)")
+
+        def render(s: str) -> np.ndarray:
+            samples, _sr = k.create(s, voice=voice_id, speed=1.0, lang="en-us")
+            return np.asarray(samples, dtype=np.float32)
+
+        _tts_cache[name] = (render, 24000)
+        return _tts_cache[name]
+
     from piper import PiperVoice
 
+    path = MODELS / (name if name.endswith(".onnx") else f"{name}.onnx")
     with stage("tts_model_load (excluded from budget)"):
-        voice = PiperVoice.load(str(voice_path))
-    sr = voice.config.sample_rate
+        voice = PiperVoice.load(str(path))
+
+    def render(s: str) -> np.ndarray:
+        pcm = b"".join(c.audio_int16_bytes for c in voice.synthesize(s))
+        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+    _tts_cache[name] = (render, voice.config.sample_rate)
+    return _tts_cache[name]
+
+
+def speak(text: str) -> None:
+    name = os.environ.get("SMOKE_TTS_VOICE", "kokoro:af_heart")
+    try:
+        render, sr = _load_voice(name)
+    except Exception as e:  # noqa: BLE001
+        # Never go mute. A voice that fails to load should cost naturalness, not speech.
+        console.print(f"[yellow]{name} unavailable ({type(e).__name__}) — "
+                      f"falling back to Piper[/yellow]")
+        try:
+            render, sr = _load_voice("en_US-lessac-medium")
+        except Exception:  # noqa: BLE001
+            console.print("[yellow]TTS skipped: run setup.ps1 to download a voice[/yellow]")
+            return
 
     # Sentence-level streaming: synthesize the FIRST sentence, start playing it, then
     # synthesize the rest while it plays. Time-to-first-audio must not grow with the
@@ -405,10 +466,6 @@ def speak(text: str) -> None:
     # previewed here so the measurement reflects what M1 will feel like.
     text = for_speech(text)
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
-
-    def render(s: str) -> np.ndarray:
-        pcm = b"".join(c.audio_int16_bytes for c in voice.synthesize(s))
-        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
 
     with stage("tts_first_sentence"):
         first = render(sentences[0])
