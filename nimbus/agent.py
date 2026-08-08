@@ -308,6 +308,10 @@ class Agent:
         r"check|watch for|tell me when|later|"
         r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|forecast|"
         r"news|headline|happen(ed|ing)|price|stock|bitcoin|"
+        # Video, added with the media pack. "cut" and "clip" are the two words people
+        # actually reach for; "trim" is the one documentation uses and nobody says.
+        r"video|clip|footage|trim|crop|resize|thumbnail|frame|subtitle|caption|"
+        r"cut .{0,15}(out|off|from)|join|merge|splice|mp4|audio (out|from|track)|"
         r"time|clock|date|what day|today|tonight|tomorrow|"
         # NO trailing \b. Stems must match inflections - with it, "rain" failed to match
         # "raining" and "happen" failed "happening", so "is it raining out" got no tools

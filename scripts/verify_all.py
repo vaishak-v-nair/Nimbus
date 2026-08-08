@@ -79,6 +79,8 @@ OFFLINE = [
     # and no keys — only the quarantined venv, which is a local fact like any other.
     Check("external execution", ["scripts/test_external.py"],
           "third-party tools run out-of-process, bounded to the media workspace"),
+    Check("media tools", ["scripts/test_media_tools.py"],
+          "video tools reachable by voice, and unable to destroy anything"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.
