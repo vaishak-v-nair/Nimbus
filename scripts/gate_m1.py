@@ -317,6 +317,24 @@ def run_exchanges(rows: list[dict], hands_free: bool = False) -> None:
             continue
         console.print(f"[bold]you:[/bold]    {text}")
 
+        # SPOKEN LIFECYCLE, here too. The person said "Nimbus, turn off yourself" to
+        # THIS loop and got "I can't do that" - because the lifecycle was wired into
+        # nimbus_live's loop and this is a different loop with the same microphone.
+        # Attention belongs to whichever loop is holding the mic, so every loop needs
+        # the verb. In a gate run, sleep means: stop cleanly, keep the progress.
+        # Not scored - control of the session is not an exchange.
+        from nimbus.wake import command as wake_command
+
+        cmd = wake_command(text)
+        if cmd == "sleep":
+            console.print(f"[bold]you:[/bold]    (sleep) — stopping at {i}/"
+                          f"{TARGET_EXCHANGES}, progress saved")
+            st.speak("Going quiet. Run the gate again when you want to continue.")
+            return
+        if cmd == "wake":
+            st.speak("I'm here.")
+            continue
+
         # The clock starts at end-of-speech, so STT counts and the agent's own
         # first-token time counts. Speaking is measured separately.
         t0 = time.perf_counter()
