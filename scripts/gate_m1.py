@@ -246,45 +246,79 @@ def run_echo_test(n: int, *, half_duplex: bool = False) -> None:
 
 
 def run_exchanges(rows: list[dict]) -> None:
+    """Measure the REAL assistant, not a stripped-down one.
+
+    This used to call smoke_test.ask_llm() — a bare LLM call with no tools, no memory
+    and no agent loop. So GATE-M1 was measuring a pipeline nobody runs, and anyone
+    testing through it was talking to a dumber Nimbus than the one that exists. Asked
+    to open Spotify it would describe how, because it had no hands.
+
+    Same mistake as the echo half measuring full duplex: a gate that measures something
+    other than what ships tells you nothing about what ships.
+
+    It now uses the same Agent that nimbus_live.py uses. Tools, memory, the action
+    gate, vocal affect and the trace table are all in play, which also means every
+    exchange here lands in traces.db and can be read afterwards.
+    """
+    from nimbus.agent import Agent, load_persona
+
     done = sum(1 for r in rows if r.get("kind") == "exchange")
     console.print(f"[bold]Latency run:[/bold] {done}/{TARGET_EXCHANGES} done. "
                   f"Ctrl-C any time — progress is saved.\n")
     st.warm_connection()
 
+    prompt_text, voice = load_persona()
+    agent = Agent(system=prompt_text)
+    console.print("[dim]Using the full agent — tools, memory and traces are live, "
+                  "so this measures what actually ships.[/dim]")
+
     i = done
     while i < TARGET_EXCHANGES:
-        prompt = PROMPTS[i % len(PROMPTS)]
-        # The prompt is a SUGGESTION, not a script. Latency is measured from
-        # end-of-speech to first audio and does not care what was said - the list
-        # exists only to spread traffic across task classes so the p50 reflects real
-        # routing. Say whatever you like; talking naturally is the better test.
+        suggestion = PROMPTS[i % len(PROMPTS)]
+        # A SUGGESTION, not a script. Latency is end-of-speech to first audio and does
+        # not care what was said; the list exists only to spread traffic across task
+        # classes so the p50 reflects real routing. Talking naturally is the better test.
         console.print(f"\n[bold cyan]{i+1}/{TARGET_EXCHANGES}[/bold cyan]  "
-                      f"suggestion (say anything): [bold]{prompt}[/bold]")
+                      f"suggestion (say anything): [bold]{suggestion}[/bold]")
         st.timings.clear()
         audio = st.record_utterance()
         text = st.transcribe(audio)
         if not text:
             console.print("[yellow]nothing heard — retrying this one[/yellow]")
             continue
-        reply = st.ask_llm(text)
-        if reply:
-            st.speak(reply)
+        console.print(f"[bold]you:[/bold]    {text}")
 
-        s, f, t = (st.timings.get("stt_transcribe"), st.timings.get("llm_first_token"),
-                   st.timings.get("tts_first_sentence"))
-        if None in (s, f, t):
+        # The clock starts at end-of-speech, so STT counts and the agent's own
+        # first-token time counts. Speaking is measured separately.
+        t0 = time.perf_counter()
+        result = agent.turn(text)
+        think_ms = (time.perf_counter() - t0) * 1000
+        acted = ", ".join(s.tool for s in result.steps) if result.steps else ""
+        console.print(f"[bold green]nimbus:[/bold green] {result.text}"
+                      + (f"  [dim]({acted})[/dim]" if acted else ""))
+        if result.text:
+            st.speak(result.text)
+
+        stt = st.timings.get("stt_transcribe")
+        tts = st.timings.get("tts_first_sentence")
+        if stt is None or tts is None:
             console.print("[yellow]stage missing — not scored[/yellow]")
             continue
-        total = (s + f + t) / 1000
+        total = (stt + think_ms + tts) / 1000
+        # Judged against the tier that actually served it: a deep reasoning answer is
+        # allowed 2.5s and holding it to the chat budget would fail a system doing
+        # exactly what it was designed to do.
         tier = str(st.last_route["tier"])
         target = float(st.last_route["target_s"])
-        append({"kind": "exchange", "i": i, "prompt": prompt, "heard": text,
-                "stt_ms": s, "first_token_ms": f, "tts_ms": t,
-                "total_s": round(total, 3), "tier": tier, "target_s": target,
+        append({"kind": "exchange", "i": i, "prompt": suggestion, "heard": text,
+                "stt_ms": stt, "think_ms": round(think_ms), "tts_ms": tts,
+                "tools": acted, "total_s": round(total, 3),
+                "tier": tier, "target_s": target,
                 "ts": datetime.now().isoformat(timespec="seconds")})
         ok = total <= target
         console.print(f"  [{'green' if ok else 'red'}]{total:.2f}s[/] on {tier} tier "
-                      f"(target {target:.1f}s)")
+                      f"(target {target:.1f}s)  "
+                      f"[dim]stt {stt:.0f} + think {think_ms:.0f} + speak {tts:.0f}[/dim]")
         i += 1
 
 
