@@ -86,6 +86,10 @@ OFFLINE = [
     # The difference between calling a tool and doing a task: going and looking.
     Check("work loop", ["scripts/test_work_loop.py"],
           "actions are VERIFIED by observation, never inferred from a return code"),
+    # A timeout asks whether the connection is stuck. Only a deadline asks whether the
+    # person is still waiting — and a 33s turn passed an 8s timeout without complaint.
+    Check("turn deadline", ["scripts/test_deadline.py"],
+          "a turn has a wall-clock budget; a dribbling stream cannot outlast it"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

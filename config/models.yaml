@@ -107,10 +107,29 @@ routes:
 # Corollary: measure route order from the MEDIAN of several calls. Ordering off single
 # samples put a 503-dead model at the head of the code route and made a 772ms model look
 # like an 18-second one. preflight.py --repeat exists because of this.
+# INACTIVITY timeouts - "is this connection stuck?". httpx applies these per socket
+# read, so they catch a dead provider and nothing else. A stream that keeps dribbling
+# never trips them, which is how a fast-tier turn reached 33.4s under fast: 8.
 timeouts_s:
   fast:  8
   deep:  12
   local: 30
+
+# DEADLINES - "is this still worth waiting for?". Wall-clock, enforced per turn by
+# nimbus/deadline.py, and the only one of the two numbers with a human in it.
+# Past the deadline Nimbus stops reading and speaks what it has: a short answer now
+# beats a better one after the person has repeated themselves.
+deadlines_s:
+  fast:    5
+  deep:    7
+  local:   9
+  default: 6
+
+# The whole turn, including every tool call, retry and failover step. Set from the
+# measured floor, not from taste: first token lands in 0.3-1.0s and a useful spoken
+# reply is 1-2 sentences, so a turn that has burned twelve seconds is not about to
+# recover - it is looping, and the person deserves an answer over a better answer.
+turn_budget_s: 12
 
 latency_targets_s:
   fast:  2.0

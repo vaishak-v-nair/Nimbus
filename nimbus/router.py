@@ -30,6 +30,8 @@ import yaml
 from dotenv import load_dotenv
 
 from .compress import compress_messages, count_tokens
+from .deadline import clip_to_sentence
+from .deadline import current as current_deadline
 from .ledger import Ledger
 from .tasks import Task, classify
 
@@ -76,6 +78,7 @@ class Answer:
     first_token_ms: float
     total_ms: float
     attempts: list[str]
+    cut_short: bool = False   # the deadline fired; this is a partial answer
 
 
 class Router:
@@ -209,8 +212,32 @@ class Router:
         """A voice assistant must never hang. meta/llama-3.3-70b on NIM read-timed
         out at 180s and the OpenAI client's default is 600s - either would mean
         Nimbus silently freezing mid-conversation. Past the ceiling we treat it as
-        a failure and move to the next candidate, which is always better than silence."""
+        a failure and move to the next candidate, which is always better than silence.
+
+        NOTE: this is an INACTIVITY timeout, not a deadline. httpx applies it per
+        socket read, so a stream that keeps trickling never trips it however long it
+        runs. That is not a hypothetical - see deadline_for()."""
         return float(self.models.get("timeouts_s", {}).get(self.tier_of(provider), 15))
+
+    def deadline_for(self, provider: str) -> float:
+        """The wall-clock budget for a whole answer. This is the guard that was
+        missing, and its absence is measurable in traces.db:
+
+            fast-tier turn, timeouts_s.fast = 8      first token   407ms
+                                                      total       33406ms
+
+        Thirty-three seconds under an eight-second timeout, because every individual
+        chunk arrived inside the read window - the connection never stalled long
+        enough to fail, it just dribbled. Nothing was broken, so nothing fired, and
+        Nimbus stood there talking for half a minute.
+
+        A speaking assistant has a budget an API client does not: a partial sentence
+        at four seconds beats a perfect paragraph at thirty-three, because by then
+        the person has repeated themselves or walked off. So the deadline STOPS
+        READING and speaks what it has. It never fails over - a second provider
+        would only spend the budget twice."""
+        cfg = self.models.get("deadlines_s", {})
+        return float(cfg.get(self.tier_of(provider), cfg.get("default", 6.0)))
 
     def _client(self, provider: str):
         """One client per provider, reused. A fresh client means a fresh TLS
@@ -226,6 +253,20 @@ class Router:
                 timeout=self.timeout_for(provider), max_retries=0,
             )
         return self._clients[provider]
+
+    def _timed_client(self, provider: str):
+        """The shared client, narrowed to whatever the turn has left.
+
+        with_options() reuses the connection pool, so this keeps the ~1.7s TLS saving
+        that made _client a cache in the first place - it only changes the clock. The
+        point is that the LAST call in a turn cannot be given the same generous
+        allowance as the first: by then most of the person's patience is already spent.
+        """
+        want = self.timeout_for(provider)
+        dl = current_deadline()
+        if dl is None:
+            return self._client(provider)
+        return self._client(provider).with_options(timeout=dl.slice_for(want))
 
     def _caps_for(self, provider: str) -> dict | None:
         caps = self.caps["providers"].get(provider, {}).get("caps")
@@ -292,6 +333,23 @@ class Router:
 
     # ---------- calling ----------
 
+    def _budget_allows(self, attempts: list[str], provider: str, model: str) -> bool:
+        """Should we spend what is left on ANOTHER provider?
+
+        Failover is not free, and its cost is paid by someone standing there waiting.
+        A turn that has already spent its budget on two dead providers should answer
+        badly rather than keep the person waiting for an answer that might be good -
+        so the ladder stops here and the caller degrades. Unbudgeted callers (evals,
+        spec search, batch) are never cut off: nobody is waiting on those.
+        """
+        dl = current_deadline()
+        if dl is None or dl.worth_another_provider():
+            return True
+        attempts.append(f"{provider}/{model}: skipped, out of time")
+        log.info("deadline: not failing over to %s/%s, %.1fs left",
+                 provider, model, dl.remaining_s())
+        return False
+
     def ask(self, text: str, *, system: str | None = None, task: Task | None = None,
             max_tokens: int = 200, stream: bool = True) -> Answer:
         """Route, call, and fail over. Returns the first answer that works."""
@@ -307,6 +365,8 @@ class Router:
             if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
                 attempts.append(f"{provider}/{model}: no headroom")
                 continue
+            if not self._budget_allows(attempts, provider, model):
+                break
 
             choice = Choice(provider, model, task,
                             self.caps["providers"][provider]["base_url"], f"task={task.value}")
@@ -347,6 +407,8 @@ class Router:
 
         for choice in self.eligible(task, attempts):
             provider, model = choice.provider, choice.model
+            if not self._budget_allows(attempts, provider, model):
+                break
             try:
                 t0 = time.perf_counter()
                 kw: dict[str, Any] = {}
@@ -358,7 +420,7 @@ class Router:
                 # Precision earned by the gate is spent here on recall.
                 if force_tool or self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._client(provider).chat.completions.create(
+                r = self._timed_client(provider).chat.completions.create(
                     model=model, messages=messages, tools=tools,
                     max_tokens=max_tokens, **kw,
                 )
@@ -404,7 +466,7 @@ class Router:
                 # that forcing a call would make them invent one for pure chat.
                 if self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._client(provider).chat.completions.create(
+                r = self._timed_client(provider).chat.completions.create(
                     model=model,
                     messages=([{"role": "system", "content": system}] if system else [])
                     + [{"role": "user", "content": text}],
@@ -439,21 +501,52 @@ class Router:
         if comp.saved > 0:
             self.tokens_saved += comp.saved
             attempts.append(f"compressed {comp.tokens_before}->{comp.tokens_after} tok")
-        client = self._client(choice.provider)
 
         t0 = time.perf_counter()
         first_ms = 0.0
         parts: list[str] = []
+        cut = False
+
+        dl = current_deadline()
+        want = self.deadline_for(choice.provider)
+        client = self._timed_client(choice.provider)
 
         if stream:
-            for chunk in client.chat.completions.create(
+            # The loop that was unbounded. Every chunk arrived inside the read window,
+            # so httpx never complained, and the turn ran to 33s under an 8s timeout.
+            # Now each chunk is also a chance to ask whether this is still worth
+            # waiting for.
+            s = client.chat.completions.create(
                 model=choice.model, messages=messages, max_tokens=max_tokens, stream=True
-            ):
-                delta = chunk.choices[0].delta.content or ""
-                if delta and not first_ms:
-                    first_ms = (time.perf_counter() - t0) * 1000
-                parts.append(delta)
+            )
+            try:
+                for chunk in s:
+                    delta = chunk.choices[0].delta.content or ""
+                    if delta and not first_ms:
+                        first_ms = (time.perf_counter() - t0) * 1000
+                    parts.append(delta)
+                    over = (dl.expired() if dl
+                            else (time.perf_counter() - t0) > want)
+                    if over and parts:
+                        cut = True
+                        break
+            finally:
+                # Stop the transfer rather than letting it drain in the background.
+                # Abandoning a generator without closing it holds the connection open
+                # and the next turn pays for it.
+                close = getattr(s, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
             reply = "".join(parts).strip()
+            if cut:
+                reply = clip_to_sentence(reply)
+                log.info("deadline: answered from %d chars after %.1fs on %s/%s",
+                         len(reply), (time.perf_counter() - t0), choice.provider,
+                         choice.model)
+                attempts.append(f"{choice.provider}/{choice.model}: cut at deadline")
         else:
             r = client.chat.completions.create(
                 model=choice.model, messages=messages, max_tokens=max_tokens
@@ -464,8 +557,9 @@ class Router:
         total_ms = (time.perf_counter() - t0) * 1000
         self.ledger.record(choice.provider, choice.model, task=choice.task.value,
                            ok=True, status=200, latency_ms=total_ms)
-        attempts.append(f"{choice.provider}/{choice.model}: ok")
-        return Answer(reply, choice, first_ms, total_ms, attempts)
+        if not cut:
+            attempts.append(f"{choice.provider}/{choice.model}: ok")
+        return Answer(reply, choice, first_ms, total_ms, attempts, cut_short=cut)
 
 
 def _retry_after(exc: Exception) -> float | None:

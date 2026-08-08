@@ -29,6 +29,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .compress import count_tokens, trim_history
+from .deadline import budget
+from .deadline import current as current_deadline
 from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
@@ -139,13 +141,20 @@ class TurnResult:
     tokens_in: int = 0
 
 
+# Held back from the step loop so there is always time left to say something. Sized
+# from the measurement, not from taste: first token lands in 0.3-1.0s and the closing
+# sentence is short, so 2.5s covers it with room for one slow provider.
+TURN_RESERVE_S = 2.5
+
+
 class Agent:
     """A conversation with hands. Owns history, the tool loop, and the safety gate."""
 
     def __init__(self, *, router: Router | None = None, executor: Executor | None = None,
                  system: str = SYSTEM, max_steps: int = 4,
                  max_turns: int = 6, max_history_tokens: int = 1200,
-                 memory: "Memory | None" = None, use_memory: bool = True) -> None:
+                 memory: "Memory | None" = None, use_memory: bool = True,
+                 turn_budget_s: float | None = None) -> None:
         from .memory import Memory
 
         self.router = router or Router()
@@ -162,6 +171,12 @@ class Agent:
         self.max_steps = max_steps
         self.max_turns = max_turns
         self.max_history_tokens = max_history_tokens
+        # max_steps bounds how many times it may THINK; this bounds how long the person
+        # waits. They are different limits and the second one was missing: four steps
+        # of two seconds each is fine, four steps of eight is not, and only a clock can
+        # tell those apart.
+        self.turn_budget_s = float(turn_budget_s or
+                                   self.router.models.get("turn_budget_s", 12))
         self.history: list[dict] = []
         self._memory_context = ""
         self.learned_this_turn: list[str] = []
@@ -586,6 +601,18 @@ class Agent:
             log.warning("could not record trace: %s", e)
 
     def turn(self, text: str, *, direction: str = "") -> TurnResult:
+        """One turn, under one wall-clock budget.
+
+        The budget lives out here rather than inside the router because it belongs to
+        the PERSON, not to a request. A turn may make four model calls across three
+        providers; each was individually inside its timeout while the turn as a whole
+        ran to 33 seconds, because nothing was adding them up. Now everything inside
+        draws from one clock, and the clock started when they stopped speaking.
+        """
+        with budget(self.turn_budget_s, reserve_s=TURN_RESERVE_S):
+            return self._turn(text, direction=direction)
+
+    def _turn(self, text: str, *, direction: str = "") -> TurnResult:
         """`direction` is a delivery instruction, supplied by the caller that owns the
         audio (the voice loop). It is a plain string about HOW to answer - never a
         label, never a score, never anything about the person. Empty is the norm and
@@ -639,6 +666,17 @@ class Agent:
         tools = self._tools_for(text)
 
         for _ in range(self.max_steps):
+            # Stop while there is still time to SPEAK. A budget spent entirely on
+            # deciding turns a slow turn into a silent one, which is strictly worse -
+            # so the loop yields the reserve to the closing sentence rather than
+            # spending it on one more hopeful tool call.
+            dl = current_deadline()
+            if dl is not None and steps and dl.expired(reserve=True):
+                log.info("turn budget spent after %d step(s) in %.1fs - wrapping up",
+                         len(steps), dl.elapsed_s())
+                said = self._wrap_up(scratch)
+                break
+
             msgs = self._messages(scratch, tools=bool(tools))
             try:
                 # Force the call only on the FIRST step: the gate said this is an

@@ -46,6 +46,12 @@ import smoke_test as st  # noqa: E402  reuses the measured pipeline, no duplicat
 console = Console()
 RESULTS = ROOT / "data" / "gate_m1.jsonl"
 TARGET_EXCHANGES = 50
+
+# What the recorded numbers are numbers ABOUT. Stamped on every row so that results
+# from an older build cannot be pooled with current ones - see report(). Bump this
+# whenever a change moves the latency floor for reasons unrelated to performance;
+# the honest move then is a fresh sample, not a mixed one.
+MEASURES = "agent-v2-deadline"
 ECHO_EXCHANGES = 20
 
 # Prompts to speak. Deliberately spread across task classes so the p50 reflects
@@ -71,7 +77,24 @@ def append(row: dict) -> None:
 
 
 def report(rows: list[dict]) -> bool:
-    latency = [r for r in rows if r.get("kind") == "exchange" and r.get("total_s")]
+    exchanges = [r for r in rows if r.get("kind") == "exchange" and r.get("total_s")]
+    # ONLY score rows that measured the assistant we ship. This file is resumable
+    # across days by design, so it accumulates rows from older builds - and the
+    # earliest ones measured st.ask_llm: no tools, no memory, no agent loop, no
+    # verification. Pooling them is not a smaller sample, it is a DIFFERENT PROGRAM
+    # averaged in, and it flatters the result: nine such rows dragged an 8.3s median
+    # down to 1.34s and turned an OVER into a PASS.
+    #
+    # This is the same defect as "the mic gate measured a Nimbus nobody runs", which
+    # was fixed in the runner and left standing here in the reporter.
+    latency = [r for r in exchanges if r.get("measures") == MEASURES]
+    stale = len(exchanges) - len(latency)
+    if stale:
+        # Named, never silently dropped. A quietly shrinking denominator is how a
+        # gate starts lying politely.
+        console.print(f"[dim]Ignoring {stale} exchange(s) recorded by an earlier "
+                      f"build — they measured a different program. "
+                      f"`--reset` to clear.[/dim]")
     if not latency:
         console.print("[yellow]No exchanges recorded yet.[/yellow]")
         return False
@@ -313,7 +336,11 @@ def run_exchanges(rows: list[dict], hands_free: bool = False) -> None:
         append({"kind": "exchange", "i": i, "prompt": suggestion, "heard": text,
                 "stt_ms": stt, "think_ms": round(think_ms), "tts_ms": tts,
                 "tools": acted, "total_s": round(total, 3),
-                "tier": tier, "target_s": target,
+                "tier": tier, "target_s": target, "measures": MEASURES,
+                # Kept so a slow turn can be explained later rather than guessed at:
+                # the first pass at this tail had to be reconstructed from traces.db
+                # because the gate recorded a duration and not the thing it timed.
+                "said": (result.text or "")[:200],
                 "ts": datetime.now().isoformat(timespec="seconds")})
         ok = total <= target
         console.print(f"  [{'green' if ok else 'red'}]{total:.2f}s[/] on {tier} tier "
