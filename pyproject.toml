@@ -16,6 +16,10 @@ dependencies = [
     "pyyaml>=6.0.3",
     "httpx>=0.28.1",
     "ddgs>=9.14.4",
+    # Transitive via httpx, pinned to a security floor: CVE-2026-71554 in h2 4.4.0.
+    # A transitive dependency is still ours - nobody attacking this cares which line
+    # of the lock file invited the library in.
+    "h2>=4.4.1",
 ]
 
 [project.optional-dependencies]
@@ -30,7 +34,18 @@ cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
 # entire rest of Nimbus, and the feature is OFF by default. Nothing here is required
 # for a working assistant - nimbus/affect.py degrades to "no reading" if it is absent.
 #   uv pip install -e ".[affect]"
-affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2"]
+#
+# transformers is pinned to a SECURITY floor, not a feature floor. funasr's own
+# requirement is loose, and on Python 3.12 the resolver picked transformers 4.17.0 -
+# which carries CVE-2023-6730 (CRITICAL, deserialization RCE) and six further HIGHs,
+# all of them arbitrary code execution while LOADING A MODEL. That is exactly what
+# nimbus/affect.py does on every start.
+#
+# The venv here runs 3.11 and resolved to 5.14.1, so this machine was never exposed.
+# Anyone installing on 3.12 would have been, silently - found by trivy, not by anything
+# failing. Caught before the repo went public rather than after.
+affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2",
+          "transformers>=5.5.0"]
 
 [tool.uv]
 python-preference = "managed"

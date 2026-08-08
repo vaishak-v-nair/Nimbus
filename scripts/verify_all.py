@@ -67,6 +67,12 @@ OFFLINE = [
           "single instance, backoff, reminders survive a restart"),
     Check("affect rules", ["scripts/affect_probe.py", "--rules"],
           "no emotion word reaches a model; off by default"),
+    # Offline because trivy caches its vulnerability database locally, and because a
+    # known-vulnerable dependency is a defect exactly like a failing assertion is. The
+    # first run found a CRITICAL RCE in a package added two days earlier; nothing had
+    # gone red, because nothing was looking.
+    Check("dependency CVEs", ["scripts/security_scan.py"],
+          "no known CRITICAL or HIGH vulnerabilities in our dependencies"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.
