@@ -268,6 +268,32 @@ class Router:
             return self._client(provider)
         return self._client(provider).with_options(timeout=dl.slice_for(want))
 
+    def _bounded(self, fn, provider: str):
+        """Run one blocking SDK call under a WALL clock, not a read clock.
+
+        httpx's timeout is per socket read; a chunked response resets it forever, and
+        that is not theory - a "fast" non-streamed call ran 16.7s under a 12s budget
+        tonight, and a streamed one ran 33s under 8 last week. Same bug, two coats.
+        Streaming calls are cut inside their chunk loop; non-streamed calls have no
+        loop, so the bound goes around the whole call: a worker thread we stop
+        waiting for. The thread itself dies with its connection - what matters is
+        that the PERSON is no longer attached to it.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FutTimeout
+
+        dl = current_deadline()
+        if dl is None:
+            return fn()
+        wall = dl.slice_for(self.timeout_for(provider)) + 0.5   # grace for teardown
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(fn).result(timeout=wall)
+        except FutTimeout:
+            raise TimeoutError(f"{provider}: exceeded {wall:.1f}s wall clock") from None
+        finally:
+            pool.shutdown(wait=False)
+
     def _caps_for(self, provider: str) -> dict | None:
         caps = self.caps["providers"].get(provider, {}).get("caps")
         return caps if isinstance(caps, dict) else None
@@ -353,7 +379,21 @@ class Router:
     def ask(self, text: str, *, system: str | None = None, task: Task | None = None,
             max_tokens: int = 200, stream: bool = True) -> Answer:
         """Route, call, and fail over. Returns the first answer that works."""
-        task = task or classify(text)
+        messages = ([{"role": "system", "content": system}] if system else []) + \
+                   [{"role": "user", "content": text}]
+        return self.answer(messages, task=task or classify(text),
+                           max_tokens=max_tokens, stream=stream)
+
+    def answer(self, messages: list[dict], *, task: Task, max_tokens: int = 200,
+               stream: bool = True) -> Answer:
+        """ask() for a full message list - and STREAMED, which is the safety property.
+
+        A non-streamed call is a deadline blind spot: one blocking SDK call with no
+        loop inside it to check the clock, bounded only by httpx's per-read timeout,
+        which a chunked response resets indefinitely. Measured tonight: a 16.7-second
+        "fast" call under a 12-second budget, invisible until it returned. Streaming
+        turns that one opaque wait into a chunk loop the deadline can actually cut.
+        """
         attempts: list[str] = []
         last_error: Exception | None = None
 
@@ -371,7 +411,7 @@ class Router:
             choice = Choice(provider, model, task,
                             self.caps["providers"][provider]["base_url"], f"task={task.value}")
             try:
-                return self._call(choice, text, system, max_tokens, stream, attempts)
+                return self._call(choice, messages, max_tokens, stream, attempts)
             except Exception as e:  # noqa: BLE001 - any provider failure means try the next one
                 last_error = e
                 status = getattr(getattr(e, "response", None), "status_code", None)
@@ -420,10 +460,11 @@ class Router:
                 # Precision earned by the gate is spent here on recall.
                 if force_tool or self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._timed_client(provider).chat.completions.create(
-                    model=model, messages=messages, tools=tools,
-                    max_tokens=max_tokens, **kw,
-                )
+                r = self._bounded(
+                    lambda: self._timed_client(provider).chat.completions.create(
+                        model=model, messages=messages, tools=tools,
+                        max_tokens=max_tokens, **kw,
+                    ), provider)
                 ms = (time.perf_counter() - t0) * 1000
                 msg = r.choices[0].message
                 self.ledger.record(provider, model, task=task.value, ok=True,
@@ -466,12 +507,13 @@ class Router:
                 # that forcing a call would make them invent one for pure chat.
                 if self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._timed_client(provider).chat.completions.create(
-                    model=model,
-                    messages=([{"role": "system", "content": system}] if system else [])
-                    + [{"role": "user", "content": text}],
-                    tools=tools, max_tokens=max_tokens, **kw,
-                )
+                r = self._bounded(
+                    lambda: self._timed_client(provider).chat.completions.create(
+                        model=model,
+                        messages=([{"role": "system", "content": system}] if system else [])
+                        + [{"role": "user", "content": text}],
+                        tools=tools, max_tokens=max_tokens, **kw,
+                    ), provider)
                 msg = r.choices[0].message
                 self.ledger.record(provider, model, task=task.value, ok=True, status=200,
                                    latency_ms=(time.perf_counter() - t0) * 1000)
@@ -489,11 +531,8 @@ class Router:
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"
         ) from last_error
 
-    def _call(self, choice: Choice, text: str, system: str | None,
+    def _call(self, choice: Choice, messages: list[dict],
               max_tokens: int, stream: bool, attempts: list[str]) -> Answer:
-        messages = ([{"role": "system", "content": system}] if system else []) + \
-                   [{"role": "user", "content": text}]
-
         # Compress before sending. A no-op on short utterances by design - the saving
         # on 6 tokens is a rounding error and the risk of changing what the user meant
         # is not. It earns its place on the summarize class, where pasted text arrives.

@@ -285,7 +285,13 @@ def run_exchanges(rows: list[dict], hands_free: bool = False) -> None:
     """
     from nimbus.agent import Agent, load_persona
 
-    done = sum(1 for r in rows if r.get("kind") == "exchange")
+    # Count only rows the REPORTER will count. The two disagreed for one run: the
+    # runner tallied every exchange row including 35 from an earlier build, resumed
+    # at "35/50", recorded 15, and exited satisfied - while the reporter, correctly
+    # ignoring the stale rows, declared 15/50 incomplete. A gate whose runner and
+    # scorer count different things can never finish.
+    done = sum(1 for r in rows
+               if r.get("kind") == "exchange" and r.get("measures") == MEASURES)
     console.print(f"[bold]Latency run:[/bold] {done}/{TARGET_EXCHANGES} done. "
                   f"Ctrl-C any time — progress is saved.\n")
     st.warm_connection()

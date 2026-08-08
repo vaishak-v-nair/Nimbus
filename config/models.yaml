@@ -57,6 +57,17 @@ tiers:
 #      frontier models (paywalled). $0 is a hard premise: a route that needs a
 #      card is not a route, however good the model behind it.
 routes:
+  # The action gate's judge: four output tokens, ACTION or TALK, nothing else. It sat
+  # exclusively on the local 3B "because it costs nothing" - and cost 2.3-7.6s per
+  # chat turn, ten times the answer itself, because a judge is on the critical path
+  # and the local prefill is slow. The utterance already goes to hosted models for
+  # the ANSWER, so judging it there exposes nothing new. Local stays as the fallback,
+  # and a total outage still fails OPEN (tools attached).
+  gate:
+    - {provider: groq,             model: llama-3.1-8b-instant}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: ollama_local,     model: qwen2.5:3b}
+
   # Conversation. The tradeoff CHANGED here: llama-70b answers in 125ms and sounds
   # like 2024; gemini-3.5-flash-lite answers in ~700ms and sounds like a person.
   # Half a second buys the brain, and the turn deadline caps the tail either way.

@@ -71,7 +71,26 @@ def for_speech(text: str) -> str:
     # (v2.5) are followed by digits, and abbreviations (U.S.A) are preceded by
     # capitals, so neither can match.
     t = re.sub(r"(?<=[a-z0-9])([.!?])(?=[A-Z])", r"\1 ", t)
-    return re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"\s+", " ", t).strip()
+    # Collapse degeneration loops. A gate run spoke "Got it, note saved. We need to
+    # respond." FIVE times over - the repeating unit was a PAIR of sentences, so a
+    # last-sentence check sails right past it. This drops any tail of up to three
+    # sentences that exactly repeats the tail before it, repeatedly, which reduces
+    # A B A B A to A B A. A person who heard themselves looping would stop; this is
+    # that reflex, installed where the loop actually happens.
+    out: list[str] = []
+    for s in re.split(r"(?<=[.!?])\s+", t):
+        out.append(s)
+        collapsed = True
+        while collapsed:
+            collapsed = False
+            for k in (1, 2, 3):
+                if len(out) >= 2 * k and [x.casefold() for x in out[-k:]] == \
+                        [x.casefold() for x in out[-2 * k:-k]]:
+                    del out[-k:]
+                    collapsed = True
+                    break
+    return " ".join(out)
 
 
 def stage(name: str):

@@ -209,6 +209,12 @@ class Agent:
         # exist. The tool vocabulary has to leave the prompt entirely for a conversation,
         # not just leave the request.
         system = self.system if tools else self.system_conversation
+        # The clock goes IN THE PROMPT. Without it, a model asked "what's going on"
+        # volunteered "it's 10:29 PM on Tuesday, August 4" - a confident timestamp
+        # invented from nothing, four days stale, spoken aloud. A conversational turn
+        # attaches no tools, so get_time cannot save it; the only clock a chat model
+        # can read is the one written where it can see it.
+        system = f"{system}\n\nRight now it is {datetime.now():%A, %B %d %Y, %I:%M %p}."
         # Only the lines relevant to THIS utterance are injected - never the whole
         # store. Cheaper, and a model ignores one true fact buried in fifty irrelevant
         # ones. Memory text is Class L, so this is the only place it may appear.
@@ -335,6 +341,93 @@ class Agent:
         # at all. Every stem in this list was silently broken by one character.
         r"coming up|my (notes|reminders|jobs|schedule)|working on)", re.I)
 
+    def _gate_and_speculate(self, text: str, task: Task) -> tuple[list[dict], str | None]:
+        """Decide whether to attach tools WITHOUT making the person wait on the decision.
+
+        Returns (tools, speculative_answer). A non-None answer means: the classifier
+        said TALK, and here is the reply, already computed.
+
+        THE MEASUREMENT THAT FORCED THIS. A chat turn split, timed stage by stage:
+
+            memory        4 ms
+            classifier 2261-7566 ms     <- a local 3B deciding IF tools are needed
+            answer      132- 246 ms     <- the actual reply, from a frontier model
+
+        The doorman was taking ten times longer than the concierge. Every turn the
+        regex could not pre-clear queued behind a slow local judgment, and the gate
+        run showed the result: groq answered in 349ms inside a turn that took 4,467.
+
+        The classifier and the answer do not depend on each other, so they run
+        CONCURRENTLY: kick off the plain conversational reply immediately, ask the
+        classifier in parallel. TALK -> the answer is already in hand, and the
+        classifier's latency vanishes from the turn entirely. ACTION -> discard the
+        speculative reply and run the tool loop as before, no slower than today.
+
+        The discarded call costs free-tier tokens on the rare regex-missed action
+        turn. That is the whole price, and it buys seconds off every chat turn -
+        tokens are the cheap currency here, waiting is the expensive one.
+        """
+        self._spec_choice = None
+        self._spec_first_ms = 0.0
+        self._gate = {"regex": False, "model": None, "failed": False}
+        self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
+        if self._gate["regex"]:
+            # Obvious action: no classifier, no speculation, straight to the loop.
+            return registry.openai_schemas(self._packs_for(text)), None
+
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
+        def answer():
+            # answer() streams, and streaming is load-bearing: a non-streamed call is
+            # one opaque blocking wait the deadline cannot see inside. The first
+            # version used chat_with_tools here and a "fast" chat turn ran 16.7s on
+            # a first-call thinking spike - inside the budget, invisible to it.
+            return self.router.answer(self._messages([], tools=False), task=task)
+
+        # Each worker gets its own COPY of the context so the turn budget follows the
+        # work across threads. One shared Context cannot be entered twice concurrently,
+        # and no context at all would mean the speculative call runs unbudgeted -
+        # exempt from the very deadline machinery built two commits ago.
+        from concurrent.futures import TimeoutError as FutTimeout
+
+        # NOT a `with` block. Exiting the context manager joins every worker, which
+        # quietly reintroduces both waits this method exists to remove: an ACTION
+        # verdict would stall on the discarded speculative answer, and a timed-out
+        # judge would be waited for right after being timed out. The pool is torn
+        # down without waiting; a straggler thread finishes into the void.
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_ans = pool.submit(contextvars.copy_context().run, answer)
+            f_gate = pool.submit(contextvars.copy_context().run,
+                                 self._classify_wants_action, text)
+            try:
+                # The VERDICT gets a deadline of its own, on top of the per-call
+                # bounds inside: a judge that has said nothing in this long is in a
+                # degraded state, and the established rule for a degraded gate is to
+                # fail OPEN - attach the tools, spend tokens, keep the capability.
+                dl = current_deadline()
+                wants_action = f_gate.result(
+                    timeout=min(2.5, dl.remaining_s(reserve=True)) if dl else 6.0)
+            except FutTimeout:
+                log.warning("gate judge produced no verdict in time - failing open")
+                self._gate["failed"] = True
+                wants_action = True
+            if wants_action:
+                # The judge overrules the speculation; nobody ever hears it.
+                f_ans.cancel()
+                return registry.openai_schemas(self._packs_for(text)), None
+            try:
+                ans = f_ans.result(timeout=self.turn_budget_s)
+                self._spec_choice, self._spec_first_ms = ans.choice, ans.first_token_ms
+                return [], ans.text
+            except (NoProviderAvailable, FutTimeout):
+                # No answer came back; fall through to the normal no-tools loop,
+                # which owns the human-voiced failure line.
+                return [], None
+        finally:
+            pool.shutdown(wait=False)
+
     def _tools_for(self, text: str) -> list[dict]:
         """Decide whether this utterance wants an action.
 
@@ -432,26 +525,46 @@ class Agent:
         So an outage now degrades toward CAPABLE. It also stops being invisible:
         silence here is what let a missing model masquerade as a prompt problem
         through several days of prompt edits that could never have fixed it.
+
+        THE JUDGE NOW ROUTES like every other call, via routes.gate in models.yaml.
+        It lived exclusively on the local 3B "because a classifier should cost
+        nothing" - and the cost turned up somewhere worse than tokens: 2.3-7.6s of
+        wall clock on the critical path of every chat turn, ten times the answer
+        itself. Four output tokens do not need a resident model; they need the
+        fastest correct verdict reachable, and the utterance already travels to
+        hosted models for the answer, so judging it there exposes nothing new.
         """
-        for provider in self.router.models.get("tiers", {}).get("local", []):
+        route = self.router.models.get("routes", {}).get("gate", [])
+        candidates = ([(c["provider"], c["model"]) for c in route] or
+                      [(p, self.router.caps["providers"][p]["pinned_model"])
+                       for p in self.router.models.get("tiers", {}).get("local", [])])
+        for provider, model in candidates:
             if not self.router.available(provider):
                 continue
+            if not self.router.ledger.has_headroom(provider, model,
+                                                   self.router._caps_for(provider)):
+                continue    # a judge the ledger knows is exhausted only wastes a slice
             try:
-                model = self.router.caps["providers"][provider]["pinned_model"]
-                r = self.router._client(provider).chat.completions.create(
-                    model=model, max_tokens=4,
-                    messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
-                              {"role": "user", "content": text}],
-                )
+                # _bounded because this too is one blocking SDK call, and the 34.4s
+                # turn tonight died exactly here: judge on a cold local rung, no wall
+                # clock, the person attached to a prefill nobody bounded. Every model
+                # call gets the same clock. No exceptions - the exceptions are where
+                # the tail lives.
+                r = self.router._bounded(
+                    lambda: self.router._timed_client(provider).chat.completions.create(
+                        model=model, max_tokens=4,
+                        messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
+                                  {"role": "user", "content": text}],
+                    ), provider)
                 said = "ACTION" in (r.choices[0].message.content or "").upper()
                 self._gate["model"] = said
                 return said
             except Exception as e:  # noqa: BLE001
-                log.warning("action classifier unavailable (%s: %s) - attaching tools "
-                            "anyway; recall matters more than tokens", provider, e)
-                self._gate["failed"] = True
-                return True
-        log.warning("no local classifier reachable - attaching tools on every turn")
+                log.warning("gate judge %s/%s unavailable (%s) - trying next",
+                            provider, model, type(e).__name__)
+                continue
+        log.warning("no gate judge reachable - attaching tools on every turn; "
+                    "recall matters more than tokens")
         self._gate["failed"] = True
         return True
 
@@ -663,9 +776,17 @@ class Agent:
         self._steps_this_turn = steps
         choice = None
         first_ms = 0.0
-        tools = self._tools_for(text)
+        tools, spec = self._gate_and_speculate(text, task)
+        answered_early = spec is not None
+        if answered_early:
+            # The classifier said TALK and the answer was already computed while it
+            # deliberated. Skip the loop entirely; the speech guards below still run.
+            said = spec
+            choice, first_ms = self._spec_choice, self._spec_first_ms
+        else:
+            said = ""
 
-        for _ in range(self.max_steps):
+        for _ in range(0 if answered_early else self.max_steps):
             # Stop while there is still time to SPEAK. A budget spent entirely on
             # deciding turns a slow turn into a silent one, which is strictly worse -
             # so the loop yields the reserve to the closing sentence rather than
@@ -687,7 +808,12 @@ class Agent:
                     force_tool=bool(tools) and not steps,
                 )
             except NoProviderAvailable as e:
-                said = f"I couldn't reach a model just now. {e}"
+                # The detail goes to the LOG. The gate run spoke this exception aloud -
+                # "groq/llama-3.1-8b-instant: APIStatusError; google_ai_studio/..." -
+                # forty seconds of provider names read to a person standing in a room.
+                # Machinery is for traces; a voice gets a sentence.
+                log.error("no provider available mid-turn: %s", e)
+                said = "I'm having trouble reaching my brain right now. Try me again in a moment."
                 break
 
             if not calls:
@@ -814,17 +940,22 @@ class Agent:
             # trying plausible-sounding tools until the cap - and the user should never
             # see the cap. One final call with NO tools attached forces it to say what
             # it actually can and cannot do, in its own voice.
-            try:
-                _c, said, choice, first_ms = self.router.chat_with_tools(
-                    self._messages(scratch + [{
-                        "role": "user",
-                        "content": "You have no tool for this. Tell the user plainly what "
-                                   "you cannot do, in one sentence, in your own voice.",
-                    }]),
-                    [], task=Task.CHAT,
-                )
-            except NoProviderAvailable:
-                said = "I can't do that one."
+            # (A speculative answer never enters the loop, so exhaustion cannot apply
+            # to it - without this guard, range(0) falls straight through to here and
+            # the wrap-up would overwrite an answer that already exists.)
+            if not answered_early:
+                try:
+                    _c, said, choice, first_ms = self.router.chat_with_tools(
+                        self._messages(scratch + [{
+                            "role": "user",
+                            "content": "You have no tool for this. Tell the user plainly "
+                                       "what you cannot do, in one sentence, in your own "
+                                       "voice.",
+                        }]),
+                        [], task=Task.CHAT,
+                    )
+                except NoProviderAvailable:
+                    said = "I can't do that one."
 
         said = self._never_speak_json(said, text)
 
