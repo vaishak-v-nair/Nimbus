@@ -78,6 +78,76 @@ class Wake:
     matched: str = ""       # the word that was taken to be the name
 
 
+# ---------------------------------------------------------------------------
+# Spoken lifecycle: "go to sleep" / "wake up".
+#
+# Asked live - "Nimbus, go to sleep", "turn off yourself" - the assistant answered
+# "I can't do that", which was true and absurd in the same breath: the one machine
+# actually holding the microphone had no verb for its own attention.
+#
+# THE COSTS ARE ASYMMETRIC, so the matching is too. A false SLEEP is a minor
+# annoyance recoverable with one wake phrase; a false WAKE is an eavesdropper. So
+# wake stays strict (fuzzy on the name only, sentence-initial), while sleep accepts
+# one unrecognised leading token - because Whisper renders "Nimbus, go to sleep" as
+# "Members, go to sleep", and refusing to sleep over a mangled vocative serves nobody.
+
+# Bare phrases: complete utterances, not substrings. "turn off the music" must route
+# to media control, so the utterance has to BE the phrase once the name is stripped.
+_SLEEP_BARE = {
+    "go to sleep", "goto sleep", "go sleep", "turn off", "turn off yourself",
+    "turn yourself off", "switch off", "shut down", "power down", "go to bed",
+    "good night", "goodnight", "sleep now", "sleep",
+}
+# Farewells sleep it ONLY when addressed by name. A bare "bye" near an open mic is
+# usually for the person leaving the room, not for the assistant.
+_SLEEP_NAMED = {"bye", "goodbye", "bye bye", "see you", "good night", "goodnight"}
+
+_WAKE_BARE = {"wake up", "wake", "wakey wakey", "are you there", "you there"}
+
+# "don't go to sleep" is the opposite instruction wearing the same tail.
+_NEGATIONS = {"dont", "don", "not", "never", "no", "stop"}
+
+
+def _strip_address(words: list[str]) -> tuple[list[str], bool]:
+    """Remove greeting/name tokens from either end; report whether the name appeared."""
+    named = False
+    while words and (words[0].lower() in _GREETINGS or _is_name(words[0])):
+        named = named or _is_name(words[0])
+        words = words[1:]
+    while words and _is_name(words[-1]):
+        named = True
+        words = words[:-1]
+    return words, named
+
+
+def command(text: str) -> str | None:
+    """Lifecycle verdict for one utterance: 'sleep', 'wake', or None (not lifecycle).
+
+    Deterministic and code-level, like confirmations: whether the assistant is
+    listening must never depend on a model's mood, and the phrase that stops it
+    must work on the day everything else is broken.
+    """
+    if not text:
+        return None
+    words = _PUNCT.sub(" ", text).lower().split()
+    if any(w in _NEGATIONS for w in words):
+        return None
+    rest, named = _strip_address(list(words))
+    phrase = " ".join(rest)
+
+    if phrase in _WAKE_BARE:
+        return "wake"
+    if phrase in _SLEEP_BARE or (named and phrase in _SLEEP_NAMED):
+        return "sleep"
+    # One unrecognised leading token, then a sleep phrase: the mangled-vocative case
+    # ("Members, go to sleep"). Sleep only - wake never gets this latitude.
+    if len(rest) > 1:
+        tail = " ".join(rest[1:])
+        if tail in _SLEEP_BARE:
+            return "sleep"
+    return None
+
+
 def detect(text: str, *, require_greeting: bool = False) -> Wake:
     """Was the assistant addressed, and what else was said in the same breath?
 

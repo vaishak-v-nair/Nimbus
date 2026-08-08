@@ -72,6 +72,29 @@ def main() -> int:
     check(detect("hey nimbus", require_greeting=True).woke,
           "require_greeting: 'hey nimbus' still wakes")
 
+    print("\nSpoken lifecycle - every case below was said to a live mic first")
+    from nimbus.wake import command
+
+    # Asked for by voice and refused with "I can't do that" before this existed.
+    for t in ("go to sleep", "Nimbus, go to sleep", "turn off", "turn off yourself",
+              "Nimbus, turn off yourself.", "bye nimbus", "Goodbye, Nimbus.",
+              "good night nimbus", "shut down"):
+        check(command(t) == "sleep", f"sleeps on {t!r}")
+    # The mishearing that actually happened: Whisper rendered the vocative as a
+    # common word. A false sleep costs one wake phrase; refusing to sleep over a
+    # mangled name costs trust.
+    check(command("Members, go to sleep.") == "sleep",
+          "sleeps on the observed mishearing 'Members, go to sleep.'")
+
+    for t in ("wake up", "Nimbus, wake up", "hey nimbus wake up"):
+        check(command(t) == "wake", f"wakes on {t!r}")
+
+    # The boundary: sleep phrases embedded in REQUESTS are not lifecycle.
+    for t in ("turn off the music", "turn off the lights", "don't go to sleep",
+              "I want to go to sleep", "bye", "goodbye",
+              "should I go to sleep now", "my sleep schedule is a mess"):
+        check(command(t) is None, f"routes normally: {t!r}")
+
     bad = results.count(False)
     print(f"\n{len(results) - bad}/{len(results)} wake checks hold")
     return 1 if bad else 0

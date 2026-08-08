@@ -39,6 +39,7 @@ console = Console()
 
 from nimbus.tasks import classify  # noqa: E402
 from nimbus.traces import failover_depth  # noqa: E402
+from nimbus.wake import command as wake_command  # noqa: E402
 from nimbus.wake import detect as wake_detect  # noqa: E402
 
 SR = 16_000
@@ -256,9 +257,13 @@ def main() -> int:
     mouth.say(hello)
     # The greeting counts as having just spoken, so the first reply needs no wake word.
     last_spoke_at = time.time()
+    # Spoken lifecycle: "go to sleep" parks it, "wake up" / "hey Nimbus" revives it.
+    # Distinct from the follow-up window - sleep is chosen, not timed out.
+    asleep = False
     if not args.always_on:
-        console.print(f"[dim]Say \"Hey Nimbus\" to get its attention. "
-                      f"It stays awake for {args.follow_up_s:.0f}s after replying.[/dim]")
+        console.print(f"[dim]Say \"Hey Nimbus\" to get its attention, \"go to sleep\" "
+                      f"to park it. It stays awake for {args.follow_up_s:.0f}s "
+                      f"after replying.[/dim]")
 
     try:
         while True:
@@ -282,6 +287,38 @@ def main() -> int:
             heard = st.transcribe(audio)
             if not heard:
                 continue
+
+            # SPOKEN LIFECYCLE, before anything else - including the wake logic and
+            # the always-on flag. "Go to sleep" is an instruction about attention
+            # itself, and it must work by CODE, on the day everything else is broken.
+            # Asked live, the model answered "I can't do that" - true, and absurd:
+            # the process holding the microphone had no verb for its own attention.
+            cmd = wake_command(heard)
+            if cmd == "sleep":
+                if not asleep:
+                    asleep = True
+                    last_spoke_at = 0.0
+                    console.print("[bold]you:[/bold]    (sleep)")
+                    hud.set(status="idle", awake=False)
+                    mouth.say("Going quiet. Say hey Nimbus when you need me.")
+                continue
+            if cmd == "wake":
+                asleep = False
+                console.print("[bold]you:[/bold]    (wake)")
+                mouth.say("I'm here.")
+                last_spoke_at = time.time()
+                continue
+            if asleep:
+                w = wake_detect(heard)
+                if not w.woke:
+                    console.print(f"[dim]  (asleep: {heard[:48]})[/dim]")
+                    continue
+                asleep = False
+                heard = w.remainder
+                if not heard:
+                    mouth.say("Yes?")
+                    last_spoke_at = time.time()
+                    continue
 
             # THE WAKE WORD. Until now Nimbus answered every sentence spoken near it,
             # which is not an assistant, it is an eavesdropper - and the product is
