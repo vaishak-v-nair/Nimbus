@@ -46,7 +46,11 @@ def get_time() -> str:
 
 @registry.tool(
     name="open_app", pack=PACK,
-    description="Open an application or a website by name, e.g. 'spotify', 'notepad', 'github.com'.",
+    description=("Open an app or a website. THIS is how you play something, watch "
+                 "something, or go to a site: 'play a song on YouTube' -> "
+                 "open_app('youtube.com'), 'put on Spotify' -> open_app('spotify'), "
+                 "'open my email' -> open_app('gmail.com'). Use this rather than "
+                 "searching whenever the person wants something OPENED or PLAYED."),
     parameters={
         "type": "object",
         "properties": {"name": {"type": "string", "description": "app or site to open"}},

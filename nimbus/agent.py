@@ -807,8 +807,37 @@ class Agent:
         elif name:
             bits.append(f"Hello {name}.")
 
-        for due in self._due_reminders():
-            bits.append(f"Reminder: {due}.")
+        # Reminders, said the way a person would say them.
+        #
+        # The first version emitted one sentence per reminder and Nimbus opened a real
+        # session with: "Reminder: Wake up. Reminder: Nudge. Reminder: Nudge. Reminder:
+        # email priya. Reminder: Email Priya. Reminder: break up is over, need to relax
+        # and get better." Six sentences, two of them duplicates that differed only in
+        # capitalisation, and the last one personal - delivered in the same flat tone as
+        # "Nudge".
+        #
+        # Nobody greets anyone like that. Three fixes, all about restraint:
+        #   deduplicate case-insensitively, because "email priya" and "Email Priya" are
+        #     the same thing said twice;
+        #   say at most TWO out loud and COUNT the rest, because a spoken list longer
+        #     than two is not heard, it is endured;
+        #   join them as one sentence rather than a stack of "Reminder:" prefixes.
+        due = self._due_reminders()
+        seen: set[str] = set()
+        unique = []
+        for d in due:
+            key = " ".join(d.lower().split()).rstrip(".")
+            if key and key not in seen:
+                seen.add(key)
+                unique.append(d.rstrip("."))
+
+        if unique:
+            spoken = unique[:2]
+            rest = len(unique) - len(spoken)
+            line = " and ".join(spoken) if len(spoken) > 1 else spoken[0]
+            if rest:
+                line += f", and {rest} more" if rest > 1 else ", and one more"
+            bits.append(f"You wanted reminding: {line}.")
 
         return " ".join(bits) or None
 
