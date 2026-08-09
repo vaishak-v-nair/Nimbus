@@ -141,21 +141,57 @@ def record_utterance(hands_free: bool = False) -> np.ndarray:
     # frames are unreliable, which cost the leading phoneme on earlier takes.
     from nimbus.listen import FRAME, Endpointer
 
+    # THE MICROPHONE IS ALLOWED TO CHANGE. Switching the Windows default input while
+    # a stream is open kills it with PortAudioError -9999 ("no driver installed"),
+    # and that is not an exotic failure: it happened the first time someone followed
+    # the advice to fix their input gain in Sound settings while the gate listened.
+    # Headsets connect and disconnect all day. An assistant that dies when the mic
+    # moves is measuring an assumption, not the world - so on a device error we
+    # re-ask PortAudio for the CURRENT default and start over, a few times, telling
+    # the person what happened. Only after that do we give up.
     ep = Endpointer()
-    stream = sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=FRAME,
-                               dtype="int16", channels=1)
-    stream.start()
-    try:
-        for _ in range(int(PRIME_SECONDS * SAMPLE_RATE / FRAME)):
-            stream.read(FRAME)                       # discarded
-        console.print("[bold cyan]>>> SPEAK — I'll stop when you do <<<[/bold cyan]")
-        while True:
-            buf, _overflow = stream.read(FRAME)
-            if ep.feed(bytes(buf)):
-                break
-    finally:
-        stream.stop()
-        stream.close()
+    for attempt in range(4):
+        if attempt:
+            # Re-enumerate ONLY when recovering: PortAudio reads the default device
+            # at init, so this is how a new default becomes visible. Doing it on the
+            # happy path would pay init cost per utterance for nothing.
+            try:
+                sd._terminate(); sd._initialize()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            stream = sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=FRAME,
+                                       dtype="int16", channels=1)
+            stream.start()
+        except sd.PortAudioError as e:
+            console.print(f"[yellow]microphone unavailable ({e}) — "
+                          f"waiting for a device...[/yellow]")
+            time.sleep(2.0)
+            continue
+        try:
+            for _ in range(int(PRIME_SECONDS * SAMPLE_RATE / FRAME)):
+                stream.read(FRAME)                   # discarded
+            console.print("[bold cyan]>>> SPEAK — I'll stop when you do <<<[/bold cyan]")
+            while True:
+                buf, _overflow = stream.read(FRAME)
+                if ep.feed(bytes(buf)):
+                    break
+            break                                    # got an utterance
+        except sd.PortAudioError:
+            # The device vanished mid-listen. Anything captured so far is from a
+            # dying stream - drop it and listen fresh on whatever is default now.
+            console.print("[yellow]the microphone changed — reconnecting[/yellow]")
+            ep = Endpointer()
+            time.sleep(1.0)
+        finally:
+            try:
+                stream.stop(); stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+    else:
+        console.print("[red]no working microphone after several attempts — "
+                      "check that an input device exists in Sound settings[/red]")
+        return np.zeros(0, dtype=np.float32)
 
     mono = ep.audio()
     if mono is None:
