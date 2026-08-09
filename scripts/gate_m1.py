@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 import time
@@ -258,8 +259,24 @@ def run_echo_test(n: int, *, half_duplex: bool = False) -> None:
             continue
         text = st.transcribe(mic) or ""
         # Two independent signals: did the mic pick up speech-level energy, and did
-        # STT actually decode Nimbus's words back out of it?
-        self_heard = peak > 0.05 and len(text.split()) >= 3
+        # STT decode NIMBUS'S OWN WORDS back out of it?
+        #
+        # "Any three words" was the wrong question, and it cost a false FAIL: trial 7
+        # of 20 decoded "Thank you for watching!" - Whisper's single most common
+        # hallucination on near-silence, and not one word of the sentence that was
+        # actually spoken. An echo is hearing YOURSELF; a phantom is hearing nobody.
+        # Scoring them the same failed the gate for a capability we do have.
+        #
+        # So the decode must OVERLAP the line we played. Content words only: "a",
+        # "for", "the" appear in every hallucination and prove nothing.
+        stop = {"a", "an", "the", "is", "for", "of", "to", "this", "that", "and"}
+        said = {w for w in re.findall(r"[a-z']+", line.lower()) if w not in stop}
+        got = {w for w in re.findall(r"[a-z']+", text.lower()) if w not in stop}
+        overlap = len(said & got)
+        self_heard = peak > 0.05 and overlap >= 2
+        if text.split() and not self_heard:
+            console.print(f"  [dim]     decoded {text[:40]!r} — not our sentence "
+                          f"({overlap} content word(s) shared), scored clean[/dim]")
         append({"kind": "echo", "i": i, "peak": round(peak, 4),
                 "mode": "half_duplex" if half_duplex else "full_duplex",
                 "heard": text[:80], "self_heard": bool(self_heard),

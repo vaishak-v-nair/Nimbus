@@ -112,7 +112,46 @@ PHANTOMS = {
     "amara.org community", "subtitles by the amara.org community",
     "copyright 2019 by the author", "silence.", "[silence]", "[music]", "(music)",
     "[blank_audio]", "sous-titres réalisés par la communauté d'amara.org",
+    # Observed in this project's own traces, on a live microphone. "thanks for
+    # watching" was listed; "THANK you for watching" was not, and that one missing
+    # word failed an echo trial - the gate scored a hallucination as Nimbus hearing
+    # itself. A near-miss on a phantom is as good as no filter at all.
+    "thank you for watching!", "thank you for watching.", "thank you for watching",
+    "thank you very much.", "thank you very much", "thanks.", "thanks",
+    "you're welcome.", "you're welcome", "okay.", "okay", "oh.", "hmm.", "mm-hmm.",
+    "all done?", "it was", "bye-bye.", "goodbye.",
 }
+
+
+def _degenerate(words: list[str]) -> bool:
+    """A phrase repeated back-to-back, which is what Whisper does with near-silence.
+
+    Observed live: "I love you. I love you. I love you too. I love you too.",
+    "Can you hear me? Can you hear me? Can you hear me?". A single-token check
+    ("you you you you") misses all of these because the repeating unit is several
+    words long.
+
+    Deliberately conservative - a person genuinely does say "no no no" - so this
+    needs THREE consecutive repeats of the same block AND demands that the
+    repetition account for most of the utterance. Two repeats is human ("I don't
+    know what to say, I don't know what to say"); three is a decoder in a loop.
+
+    Blocks up to six words, because the observed one was six: "I want to see your
+    face" three times over. Stopping at four missed it entirely.
+    """
+    for size in (2, 3, 4, 5, 6):
+        if len(words) < size * 3:
+            continue
+        for start in range(len(words) - size * 3 + 1):
+            block = words[start:start + size]
+            reps = 1
+            j = start + size
+            while j + size <= len(words) and words[j:j + size] == block:
+                reps += 1
+                j += size
+            if reps >= 3 and (reps * size) >= len(words) * 0.6:
+                return True
+    return False
 
 
 def is_phantom(text: str) -> bool:
@@ -122,6 +161,11 @@ def is_phantom(text: str) -> bool:
         return True
     if t in PHANTOMS:
         return True
+    words = t.replace(".", " ").replace(",", " ").replace("?", " ").replace("!", " ").split()
     # A single repeated token ("you you you you") is the other classic shape.
-    words = t.replace(".", " ").replace(",", " ").split()
-    return len(words) >= 4 and len(set(words)) == 1
+    if len(words) >= 4 and len(set(words)) == 1:
+        return True
+    # One elongated token: "Ahhhhhhhhhhhh...", observed at peak 0.03.
+    if len(words) == 1 and len(words[0]) >= 8 and len(set(words[0])) <= 2:
+        return True
+    return _degenerate(words)

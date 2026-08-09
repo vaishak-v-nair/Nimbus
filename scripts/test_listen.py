@@ -93,8 +93,25 @@ def main() -> int:
                     "Thanks for watching", "[BLANK_AUDIO]", "you you you you"):
         check(is_phantom(phantom), f"filters Whisper phantom {phantom!r}")
 
+    # Every one of these was decoded from a LIVE microphone during a gate run, at
+    # peaks between 0.008 and 0.26, with nobody speaking. The first failed an echo
+    # trial: the gate scored a hallucination as Nimbus hearing its own voice.
+    print()
+    for observed in ("Thank you for watching!", "Thank you very much.",
+                     "Ahhhhhhhhhhhhhhhhhhhhhhhhhh",
+                     "I love you. I love you. I love you too. I love you too.",
+                     "Can you hear me? Can you hear me? Can you hear me?",
+                     "I want to see your face I want to see your face "
+                     "I want to see your face"):
+        check(is_phantom(observed), f"filters phantom observed live {observed[:38]!r}")
+
     for real in ("open spotify", "what's the weather today", "thank you for that",
-                 "remind me to call the bank at six", "no", "yes"):
+                 "remind me to call the bank at six", "no", "yes",
+                 # Repetition is not proof of a phantom - people repeat themselves,
+                 # and over-filtering means ignoring someone who IS talking.
+                 "no no no that's not what I meant",
+                 "I don't know what to say, I don't know what to say",
+                 "hello hello can you hear me now"):
         check(not is_phantom(real), f"keeps real speech {real!r}")
 
     bad = results.count(False)
