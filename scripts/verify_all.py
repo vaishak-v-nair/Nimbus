@@ -90,6 +90,10 @@ OFFLINE = [
     # person is still waiting — and a 33s turn passed an 8s timeout without complaint.
     Check("turn deadline", ["scripts/test_deadline.py"],
           "a turn has a wall-clock budget; a dribbling stream cannot outlast it"),
+    # The fastest model call is the one you do not make. Mostly asserts the NEGATIVE:
+    # a sentence that merely contains "stop" must never stop anything.
+    Check("fast path", ["scripts/test_fastpath.py"],
+          "fixed commands answer with no model, and never fire on someone talking"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

@@ -31,6 +31,7 @@ from typing import Any
 from .compress import count_tokens, trim_history
 from .deadline import budget
 from .deadline import current as current_deadline
+from .fastpath import match as fast_match
 from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
@@ -301,6 +302,48 @@ class Agent:
     _WHO_AM_I = re.compile(
         r"\b(what(?:'s| is)? my name|who am i|what do you call me|"
         r"do you (?:know|remember) my name)\b", re.I)
+
+    def _fast_path(self, text: str) -> "TurnResult | None":
+        """Run an unambiguous command without a model. None means 'not one of mine'.
+
+        It goes through the SAME executor, verification and trace path as any other
+        action - being fast is not a licence to be unaccountable. A failure here is
+        NOT fatal: it returns None and the turn continues to the model, because a
+        broken shortcut must never remove a capability that already worked.
+        """
+        rule = fast_match(text)
+        if rule is None:
+            return None
+        started = time.perf_counter()
+        try:
+            out = self.executor.execute(rule.tool, dict(rule.args))
+        except Exception as e:  # noqa: BLE001 - includes ConfirmationRequired
+            log.warning("fast path %s failed (%s) - falling through to the model",
+                        rule.tool, type(e).__name__)
+            return None
+        if not out.ok:
+            return None
+
+        step = Step(rule.tool, dict(rule.args), out.ok, out.result, out.error)
+        self._steps_this_turn = [step]
+        check = verify(rule.tool, dict(rule.args), out.result, out.ok)
+        self._checks_this_turn = [Done(rule.tool, dict(rule.args), out.ok,
+                                       out.result, check)]
+        if check.verdict is Verdict.FAILED:
+            # Observed NOT to have happened. Hand it to the model rather than saying
+            # "Paused." about a thing that did not pause.
+            return None
+
+        said = rule.say(out.result)
+        self.history += [{"role": "user", "content": text},
+                         {"role": "assistant", "content": said}]
+        # provider/model stay empty: this turn cost nothing, and the $0 ledger wants
+        # those counted rather than invisible.
+        self._record(text, task="fastpath", outcome="fastpath", steps=[step],
+                     started=started)
+        log.info("fast path: %s in %.0fms", rule.tool,
+                 (time.perf_counter() - started) * 1000)
+        return TurnResult(said, [step])
 
     def _deterministic_answer(self, text: str) -> str | None:
         if self._WHO_ARE_YOU.search(text):
@@ -753,6 +796,14 @@ class Agent:
                              {"role": "assistant", "content": fixed}]
             self._record(text, outcome="deterministic", started=started)
             return TurnResult(fixed)
+
+        # THE FASTEST MODEL CALL IS THE ONE YOU DO NOT MAKE. A dozen unambiguous
+        # commands - the time, pause, skip, louder, screenshot - run here, before any
+        # model is asked anything. Zero tokens, zero network, and no way to invent a
+        # tool call. Everything else falls through untouched.
+        done = self._fast_path(text)
+        if done is not None:
+            return done
 
         task = classify(text)
 
