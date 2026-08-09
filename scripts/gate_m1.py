@@ -119,7 +119,15 @@ def report(rows: list[dict]) -> bool:
     # Scored by MODE. The gate judges what ships (half duplex); full duplex is
     # reported because it decides whether barge-in is possible, which is a real
     # capability question and not a defect in what was built.
-    echo = [r for r in rows if r.get("kind") == "echo"]
+    # Same build filter the exchanges get, and for the same reason. Without it the
+    # corrected echo scorer was pooled with 20 trials scored by the BROKEN one, so a
+    # clean 20/20 re-run still read "40 trials, self-heard 1 - FAIL". A fix you
+    # cannot see the effect of is indistinguishable from no fix.
+    echo_all = [r for r in rows if r.get("kind") == "echo"]
+    echo = [r for r in echo_all if r.get("measures") == MEASURES]
+    if len(echo_all) > len(echo):
+        console.print(f"[dim]Ignoring {len(echo_all) - len(echo)} echo trial(s) from "
+                      f"an earlier build.[/dim]")
     half = [r for r in echo if r.get("mode") == "half_duplex"]
     full = [r for r in echo if r.get("mode") != "half_duplex"]
 
@@ -280,6 +288,7 @@ def run_echo_test(n: int, *, half_duplex: bool = False) -> None:
         append({"kind": "echo", "i": i, "peak": round(peak, 4),
                 "mode": "half_duplex" if half_duplex else "full_duplex",
                 "heard": text[:80], "self_heard": bool(self_heard),
+                "overlap": overlap, "measures": MEASURES,
                 "ts": datetime.now().isoformat(timespec="seconds")})
         mark = "[red]HEARD ITSELF[/red]" if self_heard else "[green]clean[/green]"
         console.print(f"  {i+1:>2}/{n}  peak {peak:.3f}  {mark}  {text[:50]!r}")
