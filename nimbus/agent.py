@@ -41,7 +41,7 @@ log = logging.getLogger("nimbus.agent")
 
 # Tool results that are Class L (design doc, component 6): note bodies, reminders, file
 # paths. These never re-enter a hosted prompt; the agent stops and answers locally.
-LOCAL_ONLY = {"search_notes", "list_reminders", "find_file"}
+LOCAL_ONLY = {"search_notes", "search_brain", "list_reminders", "find_file"}
 
 # Explicit separator between the conversational half of the prompt and the tool half.
 # The first version split on the literal string "You have tools"; rewording TOOLS_BLOCK

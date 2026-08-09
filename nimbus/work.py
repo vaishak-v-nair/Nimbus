@@ -200,8 +200,8 @@ VERIFIERS: dict[str, Callable[[dict, Any], Check]] = {
 # "unknown" about a lookup would be noise rather than honesty.
 READ_ONLY = {
     "get_time", "get_weather", "web_search", "look_up", "read_file", "list_files",
-    "search_code", "list_reminders", "search_notes", "find_file", "list_videos",
-    "video_info", "my_jobs", "take_screenshot",
+    "search_code", "list_reminders", "search_notes", "search_brain", "find_file",
+    "list_videos", "video_info", "my_jobs", "take_screenshot",
 }
 
 

@@ -153,6 +153,26 @@ def add_note(text: str) -> str:
 
 
 @registry.tool(
+    name="search_brain", pack=PACK,
+    description=("Search everything the user has ever written down - the brain folder "
+                 "and their Obsidian vaults - and answer FROM those notes. Use this for "
+                 "'what do I know about X', 'check my notes on X', 'what did I write "
+                 "about X', 'search my brain/vault/knowledge for X'. Results are read "
+                 "back LOCALLY - vault contents are Class L and never sent to a hosted "
+                 "model. Empty result means their notes do not cover it: say so plainly."),
+    parameters={
+        "type": "object",
+        "properties": {"query": {"type": "string"}},
+        "required": ["query"],
+    },
+)
+def search_brain(query: str) -> list[dict]:
+    from ..brain import brain
+
+    return brain().ask(query)
+
+
+@registry.tool(
     name="search_notes", pack=PACK,
     description=("Find saved notes matching a query. Returns the matching lines so they can "
                  "be read back LOCALLY - note bodies are Class L and must not be sent to a "

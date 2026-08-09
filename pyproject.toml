@@ -20,6 +20,7 @@ dependencies = [
     # A transitive dependency is still ours - nobody attacking this cares which line
     # of the lock file invited the library in.
     "h2>=4.4.1",
+    "yt-dlp>=2026.7.4",
 ]
 
 [project.optional-dependencies]

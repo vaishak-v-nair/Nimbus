@@ -327,10 +327,25 @@ def run_exchanges(rows: list[dict], hands_free: bool = False) -> None:
 
         cmd = wake_command(text)
         if cmd == "sleep":
-            console.print(f"[bold]you:[/bold]    (sleep) — stopping at {i}/"
-                          f"{TARGET_EXCHANGES}, progress saved")
-            st.speak("Going quiet. Run the gate again when you want to continue.")
-            return
+            # PARK, do not exit. The first version stopped the process here - and then
+            # "wake up" was addressed to dead air, reported as "wake up calls are not
+            # properly working". Sleeping and quitting are different verbs: asleep
+            # means the mic stays open and ONLY a wake phrase gets through.
+            console.print(f"[bold]you:[/bold]    (sleep) — parked at {i}/"
+                          f"{TARGET_EXCHANGES}; say \"wake up\" or \"hey Nimbus\"")
+            st.speak("Going quiet. Say hey Nimbus or wake up when you need me.")
+            from nimbus.wake import detect as _wake_detect
+            while True:
+                a2 = st.record_utterance(hands_free=True)
+                t2 = st.transcribe(a2)
+                if not t2:
+                    continue
+                if wake_command(t2) == "wake" or _wake_detect(t2).woke:
+                    console.print("[bold]you:[/bold]    (wake)")
+                    st.speak("I'm here.")
+                    break
+                console.print(f"[dim]  (asleep: {t2[:48]})[/dim]")
+            continue
         if cmd == "wake":
             st.speak("I'm here.")
             continue

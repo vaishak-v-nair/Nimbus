@@ -39,3 +39,7 @@ quarantine/
 hud/src-tauri/target/
 hud/node_modules/
 
+.gstack/
+
+brain/*
+!brain/README.md
