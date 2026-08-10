@@ -34,7 +34,7 @@ OUT_DIR = "/kaggle/working/dpo_adapter"
 
 def find_pairs() -> str:
     """Locate dpo_cloud.jsonl under /kaggle/input regardless of the dataset name."""
-    hits = glob.glob("/kaggle/input/**/dpo_cloud.jsonl", recursive=True)
+    hits = glob.glob("/kaggle/input/**/dpo_unified_cloud.jsonl", recursive=True) or glob.glob("/kaggle/input/**/dpo_cloud.jsonl", recursive=True)
     if not hits:
         hits = glob.glob("/kaggle/input/**/*.jsonl", recursive=True)
     if not hits:
@@ -46,9 +46,11 @@ def main() -> None:
     assert torch.cuda.is_available(), "enable the GPU accelerator (Settings -> GPU T4)"
     path = find_pairs()
     rows = [json.loads(l) for l in open(path, encoding="utf-8") if l.strip()]
-    # Safety belt: this file must never carry Class L. If a 'correction' pair somehow
-    # rode along, drop it here too — defence in depth, not a single gate.
-    rows = [r for r in rows if r.get("source") in ("halueval", "ragtruth")]
+    # Safety belt: this file must never carry Class L. Drop the 'correction' source
+    # (the user's own speech) if one somehow rode along — defence in depth, not a
+    # single gate. EXCLUDE Class L rather than allowlist specific public sources, so
+    # the unified set's many public datasets all pass while Class L never does.
+    rows = [r for r in rows if r.get("source") != "correction"]
     print(f"training on {len(rows)} public preference pairs from {path}")
 
     ds = Dataset.from_list([{"prompt": r["prompt"], "chosen": r["chosen"],

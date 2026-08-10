@@ -51,8 +51,23 @@ def norm(p: str) -> str:
 def main() -> int:
     if not STAGING.is_file():
         raise SystemExit("no ingested_staging.jsonl — run scripts/ingest_datasets.py first")
-    core = [json.loads(l) for l in CORE.read_text(encoding="utf-8").splitlines() if l.strip()]
-    staged = [json.loads(l) for l in STAGING.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+    def read_jsonl(path: Path) -> list[dict]:
+        # open()-iteration, NOT read_text().splitlines(). str.splitlines() also breaks
+        # on Unicode line separators (U+2028, U+0085, ...), and web-sourced rows
+        # contain them inside strings - which cut a JSON object in half and produced
+        # an "unterminated string" that the data was wrongly blamed for. A file handle
+        # splits on real newlines only, which is exactly the jsonl contract.
+        rows = []
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    rows.append(json.loads(line))
+        return rows
+
+    core = read_jsonl(CORE)
+    staged = read_jsonl(STAGING)
 
     seen: set[str] = set()
     unified: list[dict] = []
