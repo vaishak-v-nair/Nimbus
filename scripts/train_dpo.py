@@ -40,10 +40,17 @@ OUT = ROOT / "data" / "nimbus_dataset" / "dpo_adapter"
 BASE_MODEL = "Qwen/Qwen2.5-3B-Instruct"     # the HF twin of the Ollama qwen2.5:3b
 
 
-def load_pairs() -> list[dict]:
-    if not DATA.is_file():
-        raise SystemExit(f"no preference data at {DATA} - run scripts/build_dpo.py first")
-    return [json.loads(l) for l in DATA.read_text(encoding="utf-8").splitlines() if l.strip()]
+def load_pairs(data: Path | None = None) -> list[dict]:
+    path = data or DATA
+    if not path.is_file():
+        raise SystemExit(f"no preference data at {path} - run curate_subset.py / unify_dpo.py")
+    rows = []
+    with open(path, encoding="utf-8") as f:      # open()-iter, not splitlines (Unicode LS)
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
 
 
 def check() -> int:
@@ -96,7 +103,7 @@ def train(args: argparse.Namespace) -> int:
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     from trl import DPOConfig, DPOTrainer
 
-    rows = load_pairs()
+    rows = load_pairs(Path(args.data) if args.data else None)
     ds = Dataset.from_list([{"prompt": r["prompt"], "chosen": r["chosen"],
                              "rejected": r["rejected"]} for r in rows])
 
@@ -149,6 +156,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true",
                     help="validate data + environment, no training (runs anywhere)")
+    ap.add_argument("--data", default=None, help="jsonl path (default dpo.jsonl); use "
+                    "data/nimbus_dataset/dpo_subset.jsonl for the curated run")
     ap.add_argument("--epochs", type=float, default=1.0)
     args = ap.parse_args()
     return check() if args.check else train(args)

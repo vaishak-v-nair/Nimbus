@@ -52,3 +52,5 @@ data/nimbus_dataset/dpo_unified.jsonl
 data/nimbus_dataset/dpo_unified_cloud.jsonl
 data/nimbus_dataset/sft_ingested_staging.jsonl
 data/nimbus_dataset/sft_unified.jsonl
+data/nimbus_dataset/sft_subset.jsonl
+data/nimbus_dataset/dpo_subset.jsonl

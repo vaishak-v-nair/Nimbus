@@ -22,11 +22,12 @@ OUT = ROOT / "data" / "nimbus_dataset" / "sft_adapter"
 BASE_MODEL = "Qwen/Qwen2.5-3B-Instruct"
 
 
-def load_rows(limit: int | None) -> list[dict]:
-    if not DATA.is_file():
-        raise SystemExit(f"no SFT data at {DATA} — run scripts/unify_sft.py first")
+def load_rows(limit: int | None, data: Path | None = None) -> list[dict]:
+    path = data or DATA
+    if not path.is_file():
+        raise SystemExit(f"no SFT data at {path} — run unify_sft.py / curate_subset.py first")
     rows = []
-    with open(DATA, encoding="utf-8") as f:            # open()-iter, not splitlines
+    with open(path, encoding="utf-8") as f:            # open()-iter, not splitlines
         for line in f:
             line = line.strip()
             if line:
@@ -70,7 +71,7 @@ def train(args: argparse.Namespace) -> int:
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
     from trl import SFTConfig, SFTTrainer
 
-    rows = load_rows(args.limit)
+    rows = load_rows(args.limit, Path(args.data) if args.data else None)
     print(f"training on {len(rows)} SFT examples")
 
     tok = AutoTokenizer.from_pretrained(BASE_MODEL)
@@ -120,6 +121,8 @@ def train(args: argparse.Namespace) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--data", default=None, help="jsonl path (default sft_unified.jsonl); "
+                    "use data/nimbus_dataset/sft_subset.jsonl for the curated overnight run")
     ap.add_argument("--limit", type=int, default=None, help="train on a subset")
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--max-len", type=int, default=1024, help="drop to 768 if it OOMs")
