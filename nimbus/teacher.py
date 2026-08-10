@@ -77,6 +77,49 @@ FORBIDDEN = (
 )
 
 
+def _complete_objects(text: str) -> list[dict]:
+    """Every COMPLETE top-level JSON object in a possibly-truncated blob.
+
+    The teacher's diagnosis is an array of flat cluster objects, and when the model
+    runs out of tokens the array is cut mid-object with no closing bracket - so a
+    whole-payload json.loads fails and the finished clusters before the cut are lost
+    with the severed one. This walks the text tracking string state (so a brace inside
+    a hypothesis does not fool it) and depth, and json.loads each object that actually
+    closed. The truncated tail is simply never captured.
+    """
+    # A STACK of open-brace positions, so a cluster object nested inside the
+    # {"clusters":[...]} wrapper is captured when IT closes - not only bare
+    # depth-0 objects (which the wrapper is the sole one of, and it is the part
+    # that got truncated). Each closed object is parsed and kept only if it is
+    # cluster-shaped, so the wrapper itself is harmlessly skipped.
+    out: list[dict] = []
+    stack: list[int] = []
+    in_str = False
+    esc = False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            stack.append(i)
+        elif ch == "}" and stack:
+            start = stack.pop()
+            try:
+                obj = json.loads(text[start:i + 1])
+                if isinstance(obj, dict) and ("name" in obj or "hypothesis" in obj):
+                    out.append(obj)
+            except json.JSONDecodeError:
+                pass
+    return out
+
+
 @dataclass
 class Cluster:
     name: str
@@ -304,7 +347,7 @@ numbers from the aggregates","evidence_turn_ids":[1,2],"n_turns":0,
 "target":"config/models.yaml","proposed_edit":"one concrete change"}]}"""
 
     def diagnose(self, days: int = 7, *, local_only: bool = False,
-                 max_tokens: int = 1600) -> Diagnosis:
+                 max_tokens: int = 2400) -> Diagnosis:
         pack = self.evidence_pack(days, include_utterances=local_only)
         d = Diagnosis(days=days, turns_examined=pack["totals"]["turns"] or 0)
         if not d.turns_examined:
@@ -386,16 +429,22 @@ numbers from the aggregates","evidence_turn_ids":[1,2],"n_turns":0,
             blob = blob[i:]
         try:
             obj = json.loads(blob)
+            cl = obj.get("clusters") if isinstance(obj, dict) else obj
+            return [c for c in (cl or []) if isinstance(c, dict)]
         except json.JSONDecodeError:
-            # One salvage attempt: trim to the last closing brace.
-            j = blob.rfind("}")
-            try:
-                obj = json.loads(blob[: j + 1]) if j > 0 else {}
-            except json.JSONDecodeError:
-                log.warning("teacher did not return parseable JSON")
-                return []
-        cl = obj.get("clusters") if isinstance(obj, dict) else obj
-        return [c for c in (cl or []) if isinstance(c, dict)]
+            pass
+        # The whole payload did not parse - and the usual reason is not a broken model
+        # but a TRUNCATED one: the diagnosis ran past max_tokens and the final cluster
+        # was cut mid-object, so the outer array never closed. A diagnosis with two of
+        # three real findings is worth far more than none, so salvage every COMPLETE
+        # cluster object and drop only the severed tail.
+        salvaged = _complete_objects(blob)
+        if not salvaged:
+            log.warning("teacher did not return parseable JSON")
+        elif log.isEnabledFor(logging.INFO):
+            log.info("teacher JSON was truncated; salvaged %d complete cluster(s)",
+                     len(salvaged))
+        return salvaged
 
     def _validate(self, c: Cluster) -> None:
         """Drop anything unverifiable or out of bounds. Silence beats a wrong lead."""
