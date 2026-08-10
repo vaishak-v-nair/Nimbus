@@ -94,6 +94,10 @@ OFFLINE = [
     # a sentence that merely contains "stop" must never stop anything.
     Check("fast path", ["scripts/test_fastpath.py"],
           "fixed commands answer with no model, and never fire on someone talking"),
+    # What reaches the speakers, and what the microphone hands over. Both were only
+    # ever checked by ear, which is the weakest evidence available.
+    Check("speech rules", ["scripts/test_speech.py"],
+          "markdown never spoken, loops collapsed, clipping detected in both directions"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

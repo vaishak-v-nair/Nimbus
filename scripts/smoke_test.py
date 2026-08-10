@@ -218,10 +218,53 @@ def record_utterance(hands_free: bool = False) -> np.ndarray:
     _write(archived)
     console.print(f"[dim]saved {archived.relative_to(ROOT)}[/dim]")
 
-    peak = float(np.abs(mono).max())
-    if peak < 0.05:
-        console.print(f"[yellow]Mic level very low (peak {peak:.3f}) — check input gain[/yellow]")
+    report_level(mono)
     return mono
+
+
+# Fraction of samples at digital full scale before the take is called clipped. A few
+# stray samples are normal on a plosive; a percent of them is a destroyed signal.
+CLIP_CEILING = 0.98
+CLIP_FRACTION = 0.005
+
+
+def audio_health(mono: np.ndarray) -> dict:
+    """peak, clipped fraction, and the quiet floor - the three numbers that decide
+    whether a transcript can be believed."""
+    a = np.abs(mono)
+    if a.size == 0:
+        return {"peak": 0.0, "clipped": 0.0, "floor": 0.0}
+    quiet = np.sort(a)[: max(1, a.size // 5)]      # quietest fifth ~ the room
+    return {"peak": float(a.max()),
+            "clipped": float((a >= CLIP_CEILING).mean()),
+            "floor": float(quiet.mean())}
+
+
+def report_level(mono: np.ndarray) -> dict:
+    """Say something useful about the INPUT, in both directions.
+
+    This only ever warned about audio being too quiet, so when the gain went the
+    other way it said nothing at all - and clipped audio does not fail, it
+    HALLUCINATES. Measured on this machine's own recordings at peak 0.99: three
+    Whisper configs produced three unrelated sentences from the same clip
+    ("I don't know what to do" / "I am the only one who is in the air" /
+    "How do you make it to India"), while the one clip that peaked at 0.60
+    decoded identically on all three. No STT model can recover a saturated signal,
+    so the only useful thing to do is say so plainly instead of transcribing
+    confident nonsense.
+    """
+    h = audio_health(mono)
+    if h["clipped"] > CLIP_FRACTION:
+        console.print(f"[red]Mic is CLIPPING ({h['clipped']*100:.1f}% of samples at "
+                      f"full scale). Whisper will invent words from this. "
+                      f"Lower the input level in Sound settings.[/red]")
+    elif h["peak"] < 0.05:
+        console.print(f"[yellow]Mic level very low (peak {h['peak']:.3f}) — "
+                      f"check input gain[/yellow]")
+    elif h["floor"] > 0.05:
+        console.print(f"[yellow]Noisy input (room floor {h['floor']:.3f}) — "
+                      f"the gain is high enough that silence looks like speech[/yellow]")
+    return h
 
 
 def transcribe(audio: np.ndarray) -> str | None:
@@ -515,6 +558,47 @@ def _load_voice(name: str) -> tuple:
     return _tts_cache[name]
 
 
+# Where a clause may be cut. Commas and semicolons first, then the conjunctions a
+# person naturally pauses before anyway - cutting where a speaker would breathe is
+# what keeps this from sounding chopped.
+_CLAUSE = re.compile(r",|;|:| and | but | so | though | because | while | which ")
+
+# Cut only if the opening sentence is long enough that the wait is audible, keep the
+# spoken chunk long enough to carry natural prosody, and leave a real remainder.
+# A two-word opening fragment reads as a stutter, which is a worse defect than the
+# delay it saves.
+FIRST_CLAUSE_MIN = 24
+FIRST_CLAUSE_MAX = 60
+FIRST_CLAUSE_REMAINDER_MIN = 16
+
+
+def _split_first_clause(sentences: list[str]) -> list[str]:
+    """Break the opening sentence at its first clause boundary, if that helps.
+
+    Returns the sentence list unchanged when splitting would not pay - short
+    openings already synthesize fast, and chopping them only costs naturalness.
+    """
+    if not sentences:
+        return sentences
+    head = sentences[0]
+    if len(head) <= FIRST_CLAUSE_MAX:
+        return sentences
+    best = None
+    for m in _CLAUSE.finditer(head):
+        # Cut AFTER a comma, BEFORE a conjunction: "well, and I hope" reads wrong
+        # spoken as two units; "well," then "and I hope" reads right.
+        cut = m.end() if m.group().strip() in (",", ";", ":") else m.start()
+        if cut < FIRST_CLAUSE_MIN:
+            continue
+        if len(head) - cut < FIRST_CLAUSE_REMAINDER_MIN:
+            break
+        best = cut
+        break
+    if best is None:
+        return sentences
+    return [head[:best].strip(), head[best:].strip()] + sentences[1:]
+
+
 def speak(text: str) -> None:
     name = os.environ.get("SMOKE_TTS_VOICE", "kokoro:af_heart")
     try:
@@ -536,6 +620,13 @@ def speak(text: str) -> None:
     # previewed here so the measurement reflects what M1 will feel like.
     text = for_speech(text)
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
+    # Speak the first CLAUSE, not the first sentence. Measured on Kokoro, synthesis
+    # is roughly linear in characters (~19ms each on top of ~250ms fixed), so a long
+    # opening sentence is paid for in silence before a single sample is heard:
+    #     34 chars -> 809ms      73 chars -> 1,600ms      145 chars -> 2,804ms
+    # Cutting the first sentence at its first clause boundary halves that, and the
+    # rest is synthesized while the clause plays.
+    sentences = _split_first_clause(sentences)
 
     with stage("tts_first_sentence"):
         first = render(sentences[0])
