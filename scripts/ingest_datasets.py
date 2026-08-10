@@ -121,8 +121,35 @@ def _x_helpsteer2(row: dict, mapping: dict, fmt: str):
     return {"prompt": str(row.get("prompt", "")), "chosen": chosen, "rejected": rejected}
 
 
+_ROLE = {"human": "user", "gpt": "assistant", "assistant": "assistant",
+         "user": "user", "system": "system", "prompter": "user"}
+
+
+def _x_chat(row: dict, mapping: dict, fmt: str):
+    """Any chat-shaped SFT source -> {prompt, completion}. Handles both {role,content}
+    (tulu, smoltalk, ultrachat) and {from,value} (SlimOrca, Daring-Anteater) turn
+    formats through one normaliser, because a second copy of this logic is a second
+    place for it to drift. prompt = the conversation up to the final assistant turn;
+    completion = that turn. One clean example per conversation."""
+    field = mapping.get("messages", "messages")
+    msgs = row.get(field) or []
+    norm = []
+    for m in msgs:
+        if not isinstance(m, dict):
+            continue
+        role = _ROLE.get(str(m.get("role") or m.get("from") or "").lower(), "user")
+        content = str(m.get("content") or m.get("value") or "").strip()
+        if content:
+            norm.append((role, content))
+    last = next((i for i in range(len(norm) - 1, -1, -1) if norm[i][0] == "assistant"), None)
+    if last is None or last == 0:
+        return None
+    prompt = "\n".join(f"{r}: {c}" for r, c in norm[:last])
+    return {"prompt": prompt, "completion": norm[last][1]}
+
+
 EXTRACTORS = {"plain": _x_plain, "ultrafeedback": _x_ultrafeedback,
-              "helpsteer2": _x_helpsteer2}
+              "helpsteer2": _x_helpsteer2, "chat": _x_chat}
 
 
 def ingest_one(spec: dict, seen: set) -> tuple[list, str]:
