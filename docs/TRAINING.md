@@ -28,12 +28,24 @@ uv run scripts/train_dpo.py           # ~1 epoch QLoRA DPO; hours, not minutes
 and keep `per_device_train_batch_size=1`. Windows bitsandbytes can be fiddly; if it
 won't load, use Path B.
 
-### Path B — free Kaggle GPU (recommended, you have a key)
-1. Upload `dpo.jsonl` and `scripts/train_dpo.py` to a Kaggle notebook (GPU T4 x2,
-   ~30h/week free).
-2. `pip install peft trl datasets bitsandbytes` — Kaggle's torch is already CUDA.
-3. Run `train_dpo.py`. The T4 trains a 3B QLoRA DPO comfortably.
-4. Download the `dpo_adapter/` folder (the LoRA is ~30MB).
+### Path B — free Kaggle GPU (recommended, ready to run)
+Everything is prepared. The training script is `training/kaggle_dpo.py` (self-
+contained, no local deps) and the data is `data/nimbus_dataset/dpo_cloud.jsonl`.
+
+**Upload the CLOUD file, never `dpo.jsonl`.** `dpo_cloud.jsonl` is the Class-L-stripped
+copy — 12,241 public academic pairs, none of your speech — produced and verified by
+`uv run scripts/export_cloud_dpo.py`. The full `dpo.jsonl` contains a `correction`
+pair built from something you actually said; that is Class L and must not leave this
+machine.
+
+1. kaggle.com → New Notebook → Settings → Accelerator → **GPU T4 x2**.
+2. Upload `dpo_cloud.jsonl` as a Kaggle Dataset, then **Add Input** it to the notebook.
+3. Paste `training/kaggle_dpo.py` into a cell, **Run All**. ~1–2 hours.
+4. Download `/kaggle/working/dpo_adapter` (the LoRA, ~30MB).
+
+*(Full automation via the Kaggle API needs `KAGGLE_USERNAME` too — only `KAGGLE_API_KEY`
+is set. Add the username to `.env` and the push can be scripted; until then it's the
+manual 4 steps above, which take about five minutes to set up.)*
 
 ## Back to $0 inference (both paths)
 
