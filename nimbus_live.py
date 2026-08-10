@@ -158,6 +158,11 @@ class Mouth:
 
         text = st.for_speech(text)
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
+        # Speak the first CLAUSE first, same as the gate path. This was added to
+        # smoke_test.speak() and NOT here, which is the drift this class exists to
+        # prevent - the live loop was paying full-sentence latency to first audio
+        # while the gate measured the faster clause path. One helper, both callers.
+        sentences = st._split_first_clause(sentences)
         self.ear.mute(True)
         try:
             # Synthesise the FIRST sentence, start it playing, then synthesise the rest

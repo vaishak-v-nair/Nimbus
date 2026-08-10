@@ -98,6 +98,9 @@ OFFLINE = [
     # ever checked by ear, which is the weakest evidence available.
     Check("speech rules", ["scripts/test_speech.py"],
           "markdown never spoken, loops collapsed, clipping detected in both directions"),
+    # The commanding-AI voice is pure local DSP; it must shape audio, never break it.
+    Check("voice fx", ["scripts/test_voice_fx.py"],
+          "local voice DSP stays finite, never clips, and is fast enough to speak"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

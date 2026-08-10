@@ -522,6 +522,21 @@ def _load_voice(name: str) -> tuple:
     if name in _tts_cache:
         return _tts_cache[name]
 
+    # fx:<preset>:<base voice> - wrap ANY base voice in a local DSP character.
+    # "fx:sovereign:kokoro:am_michael" is the deep, commanding AI register, entirely
+    # offline. The preset shapes character; the base voice is still whatever follows.
+    if name.startswith("fx:"):
+        from nimbus import voice_fx
+
+        _, preset, base = name.split(":", 2)
+        base_render, sr = _load_voice(base)
+
+        def render(s: str) -> np.ndarray:
+            return voice_fx.apply(base_render(s), sr, preset)
+
+        _tts_cache[name] = (render, sr)
+        return _tts_cache[name]
+
     if name.startswith("kokoro:"):
         from kokoro_onnx import Kokoro
 
