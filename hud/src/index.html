@@ -646,7 +646,12 @@ function applyState(s){
 async function tick(){
   try{ applyState(await get("/state")); }
   catch{ document.body.classList.add("stale"); ST.status="offline";
-    const cap=$("caption"); cap.textContent="Nimbus isn't running."; cap.classList.add("quiet","show"); }
+    // Honest AND useful. "Nimbus isn't running" was true and taught nothing —
+    // the person had opened the window and reasonably expected the product.
+    const cap=$("caption");
+    cap.innerHTML='Nimbus isn\u2019t running \u2014 double-click <b>Start Nimbus</b> in E:\\PA' +
+      '<br><span style="font-size:12px;opacity:.75">(or: uv run python nimbus_live.py)</span>';
+    cap.classList.add("quiet","show"); }
 }
 let graphSig="";
 async function pollGraph(){

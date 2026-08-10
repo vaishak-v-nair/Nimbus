@@ -13,7 +13,10 @@
   "tauri": {
     "allowlist": {
       "all": false,
-      "shell": { "all": false, "open": false },
+      "shell": {
+        "all": false,
+        "open": false
+      },
       "window": {
         "all": false,
         "setSize": true,
@@ -30,16 +33,17 @@
       {
         "label": "main",
         "title": "Nimbus",
-        "width": 720,
-        "height": 86,
-        "resizable": false,
+        "width": 1600,
+        "height": 900,
+        "resizable": true,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "center": false,
+        "center": true,
         "focus": false,
-        "visible": true
+        "visible": true,
+        "maximized": true
       }
     ],
     "security": {
@@ -47,10 +51,19 @@
     },
     "bundle": {
       "active": true,
-      "targets": ["msi", "nsis"],
+      "targets": [
+        "msi",
+        "nsis"
+      ],
       "identifier": "dev.nimbus.hud",
-      "icon": ["icons/icon.ico"],
-      "windows": { "wix": { "language": "en-US" } }
+      "icon": [
+        "icons/icon.ico"
+      ],
+      "windows": {
+        "wix": {
+          "language": "en-US"
+        }
+      }
     }
   }
 }
