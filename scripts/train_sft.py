@@ -84,11 +84,17 @@ def train(args: argparse.Namespace) -> int:
 
     ds = Dataset.from_list(rows).map(to_text, remove_columns=list(rows[0].keys()))
 
+    # bf16 on Ampere+ (the RTX 3050 qualifies), fp16 otherwise. This is not a taste
+    # call: the first run died with "_amp_..._unscale_ not implemented for BFloat16" -
+    # the fp16 GradScaler cannot unscale bf16 grads. bf16 TRAINING skips the scaler
+    # entirely (its exponent range needs no loss scaling), so the crash cannot recur.
+    bf16 = torch.cuda.is_bf16_supported()
+    dt = torch.bfloat16 if bf16 else torch.float16
+    print(f"precision: {'bf16' if bf16 else 'fp16'}")
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                             bnb_4bit_compute_dtype=torch.float16,
-                             bnb_4bit_use_double_quant=True)
+                             bnb_4bit_compute_dtype=dt, bnb_4bit_use_double_quant=True)
     model = AutoModelForCausalLM.from_pretrained(
-        BASE_MODEL, quantization_config=bnb, device_map="auto", torch_dtype=torch.float16)
+        BASE_MODEL, quantization_config=bnb, device_map="auto", dtype=dt)
 
     peft_cfg = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, bias="none",
                           task_type="CAUSAL_LM",
@@ -98,8 +104,8 @@ def train(args: argparse.Namespace) -> int:
         output_dir=str(OUT), per_device_train_batch_size=1,
         gradient_accumulation_steps=16, learning_rate=2e-4, num_train_epochs=args.epochs,
         logging_steps=10, save_steps=300, max_length=args.max_len, warmup_ratio=0.03,
-        lr_scheduler_type="cosine", fp16=True, gradient_checkpointing=True,
-        packing=False, report_to=[])
+        lr_scheduler_type="cosine", bf16=bf16, fp16=not bf16,
+        gradient_checkpointing=True, packing=False, report_to=[])
 
     trainer = SFTTrainer(model=model, args=cfg, train_dataset=ds,
                          processing_class=tok, peft_config=peft_cfg)
