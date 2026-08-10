@@ -66,6 +66,23 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(
         BASE_MODEL, quantization_config=bnb, device_map="auto", torch_dtype=torch.float16)
 
+    # THE RECIPE IS SFT -> DPO. If the SFT adapter from the first round was added as an
+    # input (Add Data -> the sft_adapter output), DPO starts from the INSTRUCTION-TUNED
+    # model instead of the raw base - which is the whole point of the two-round shape.
+    # Merge it in, then train a fresh DPO adapter on top. If no SFT adapter is present,
+    # this falls back to DPO on the base, which still works, just with less uplift.
+    sft = glob.glob("/kaggle/input/**/sft_adapter", recursive=True) or \
+        glob.glob("/kaggle/input/**/adapter_config.json", recursive=True)
+    if sft:
+        from peft import PeftModel
+
+        sft_dir = sft[0].replace("/adapter_config.json", "")
+        print(f"chaining on the SFT adapter at {sft_dir} (SFT -> DPO)")
+        model = PeftModel.from_pretrained(model, sft_dir)
+        model = model.merge_and_unload()
+    else:
+        print("no SFT adapter found — DPO on the base model (SFT round not chained)")
+
     peft_cfg = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, bias="none",
                           task_type="CAUSAL_LM",
                           target_modules=["q_proj", "k_proj", "v_proj", "o_proj"])
