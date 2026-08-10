@@ -352,8 +352,18 @@ def main() -> int:
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
 
+            # What this thought will draw on, so the window's thought-lightning strikes
+            # the memories and notes actually feeding the answer rather than a random
+            # storm. A cheap FTS recall preview — the agent recalls the same rows a
+            # moment later — and it degrades to the UI's token-match fallback if empty.
+            consulting: dict = {}
+            try:
+                if agent.memory:
+                    consulting["memory"] = [m.id for m in agent.memory.recall(heard, limit=4)]
+            except Exception:  # noqa: BLE001
+                pass
             hud.set(status="thinking", heard=heard, said="", tools=[],
-                    latency_ms=0.0, awake=True)
+                    latency_ms=0.0, awake=True, consulting=consulting)
             result = agent.turn(heard)
             last_spoke_at = time.time()
             hud.set(status="speaking", said=result.text or "",

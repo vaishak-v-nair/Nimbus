@@ -5,142 +5,113 @@
 <title>Nimbus</title>
 <style>
 /* ===================================================================
-   Nimbus HUD — A + B + D combined.
+   NIMBUS · CUMULONIMBUS — the Condensation Field.
 
-     D · GLASS OVERLAY   the shell. Translucent, frameless, floats over your work.
-     B · WEATHER STATION the resting state. Calm, ambient, one orb, no numbers.
-     A · FLIGHT DECK     what it reveals. Route, latency vs budget, tools, ledger.
+   The window is not a dashboard, it is a living storm cloud of the assistant's
+   mind. A warm updraft (the core) sits at the heart. Every conversation condenses
+   into a water droplet spiralling in; every fact you TEACH it freezes into a
+   six-armed ice crystal that persists at cold altitude across sessions; searches
+   flash as rain that evaporates; the brain folder hangs as soft cirrus. State is
+   literally weather: listening inhales, thinking storms and throws lightning at the
+   exact memories feeding the answer, speaking clears to warm light.
 
-   The combination is not three panels stitched together — it is ONE surface with
-   three depths. Idle it is B (almost nothing). Speaking it is D (a glass bar with a
-   sentence). Expanded it is A (the instrument). You only see the machinery when you
-   ask for it, which is what "instrument, not assistant" means in practice: the
-   readouts exist and are honest, but they do not shout at you all day.
+   Chosen by a 3-way design panel + adversarial judges (34/40). The rules that
+   survived judging and are non-negotiable here: idle is nearly STILL (it carries
+   90% of the life); a stale frame falls to honest FOG, never a confident lie; the
+   $0 ledger green (#3ddc84) never appears in the weather; 127.0.0.1 only.
+
+   No framework. This sits in memory all day beside Whisper and a 3B model, so every
+   megabyte it does not spend is one the assistant gets.
    =================================================================== */
 
 * { margin:0; padding:0; box-sizing:border-box; }
-html, body { background:transparent; overflow:hidden; user-select:none;
+html, body { background:transparent; overflow:hidden; height:100%; user-select:none;
              -webkit-user-select:none; }
 body { font:13px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
-       color:#e9eef4; }
+       color:#e9eef4; cursor:default; }
 
-/* ---- D: the glass shell ------------------------------------------ */
-#bar {
-  position:relative; display:flex; align-items:center; gap:14px;
-  height:66px; margin:10px; padding:0 18px;
-  border-radius:16px;
-  background:rgba(20,24,32,.55);
-  border:1px solid rgba(255,255,255,.14);
-  box-shadow:0 10px 40px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.07);
-  backdrop-filter:blur(20px) saturate(1.3);
-  transition:background .35s ease, border-color .35s ease;
-  -webkit-app-region:drag;
+#sky { position:fixed; inset:0; display:block; }
+
+/* The live words, so a voice loop still reads at a glance. Minimal, centred low. */
+#caption {
+  position:fixed; left:50%; bottom:64px; transform:translateX(-50%);
+  max-width:min(78vw,760px); text-align:center;
+  font-size:16px; font-weight:300; letter-spacing:-.005em; line-height:1.4;
+  color:#eaf2fb; text-shadow:0 2px 18px rgba(0,0,0,.55);
+  opacity:0; transition:opacity .5s ease; pointer-events:none;
 }
-body.awake #bar { background:rgba(22,27,37,.72); border-color:rgba(120,200,255,.30); }
-body.expanded #bar { border-radius:16px 16px 0 0; }
+#caption.show { opacity:1; }
+#caption.quiet { color:#9db0c4; font-weight:400; font-size:14px; }
+:root[data-theme="light"] #caption { color:#1c2733; text-shadow:0 2px 16px rgba(255,255,255,.7); }
+:root[data-theme="light"] #caption.quiet { color:#5a6b7d; }
 
-/* ---- B: the weather orb — the resting state ---------------------- */
-#orb { position:relative; width:20px; height:20px; border-radius:50%; flex:none;
-       transition:background .6s ease, box-shadow .6s ease; }
-#orb::after { content:""; position:absolute; inset:-7px; border-radius:50%;
-              border:1px solid currentColor; opacity:0; }
-body.listening #orb::after { animation:ripple 1.7s ease-out infinite; }
-@keyframes ripple { 0%{ transform:scale(.6); opacity:.55 } 100%{ transform:scale(1.5); opacity:0 } }
+/* $0 — the whole argument. Fixed, bottom-left, never inside the weather. */
+#zero { position:fixed; left:20px; bottom:16px;
+        font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; font-size:15px;
+        color:#3ddc84; cursor:pointer; opacity:.85;
+        text-shadow:0 1px 10px rgba(0,0,0,.5); }
+#zero:hover { opacity:1; }
 
-/* Weather is the product's own metaphor for confidence, not decoration. */
-.w-clear     #orb { background:#7dd3fc; box-shadow:0 0 18px #7dd3fc88; color:#7dd3fc; }
-.w-gathering #orb { background:#22d3ee; box-shadow:0 0 20px #22d3eeaa; color:#22d3ee; }
-.w-overcast  #orb { background:#94a3b8; box-shadow:0 0 16px #94a3b877; color:#94a3b8; }
-.w-fog       #orb { background:#64748b; box-shadow:0 0 10px #64748b55; color:#64748b; }
+#stale { position:fixed; right:20px; bottom:16px; display:none;
+         font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:#ffb020; }
+body.stale #stale { display:block; }
 
-#weather { font-size:10px; letter-spacing:.16em; text-transform:uppercase;
-           color:#8fa3b8; flex:none; min-width:74px; }
-
-/* ---- the sentence ------------------------------------------------- */
-#said { flex:1; font-size:15px; font-weight:300; color:#f2f7fb; letter-spacing:-.005em;
-        white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#said.quiet { color:#7d8fa3; font-size:13.5px; font-weight:400; }
-
-/* ---- A: the compact readouts, always present when awake ---------- */
-#dials { display:flex; align-items:center; gap:16px; flex:none;
-         font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; }
-.dial { text-align:right; }
-.dial .k { font-size:8.5px; letter-spacing:.15em; text-transform:uppercase; color:#64798f; }
-.dial .v { font-size:12px; color:#cfe0ee; margin-top:1px; }
-.dial .v.warn { color:#ffb020; }
-.dial .v.good { color:#3ddc84; }
-
-#lat { width:74px; }
-#latbar { height:3px; background:rgba(255,255,255,.10); border-radius:2px;
-          margin-top:4px; position:relative; overflow:hidden; }
-#latfill { position:absolute; inset:0 auto 0 0; width:0%; background:#3ddc84;
-           transition:width .4s ease, background .4s ease; }
-#latfill.over { background:#ff5f56; }
-
-#zero { font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; font-size:15px;
-        color:#3ddc84; flex:none; -webkit-app-region:no-drag; cursor:pointer; }
-
-/* ---- A: the full instrument, revealed on click ------------------- */
-#deck { margin:0 10px 10px; padding:14px 18px 16px;
-        border-radius:0 0 16px 16px;
-        background:rgba(14,17,23,.80);
-        border:1px solid rgba(255,255,255,.12); border-top:none;
-        backdrop-filter:blur(20px) saturate(1.2);
+/* The flight-deck instrument, summoned by clicking the CORE (not the $0). Kept from
+   the previous HUD — the readouts are honest and load-bearing, they just no longer
+   shout all day. */
+#deck { position:fixed; right:16px; top:16px; width:420px; max-width:calc(100vw - 32px);
+        padding:14px 18px 16px; border-radius:14px;
+        background:rgba(14,17,23,.86);
+        border:1px solid rgba(255,255,255,.12);
+        box-shadow:0 20px 60px rgba(0,0,0,.5);
+        backdrop-filter:blur(22px) saturate(1.2);
         display:none; }
-body.expanded #deck { display:block; }
-
-.grid { display:grid; grid-template-columns:repeat(4,1fr); gap:1px;
+body.deck #deck { display:block; }
+:root[data-theme="light"] #deck { background:rgba(248,250,253,.9); color:#1c2733;
+        border-color:rgba(0,0,0,.1); }
+.grid { display:grid; grid-template-columns:repeat(2,1fr); gap:1px;
         background:rgba(255,255,255,.08); border-radius:8px; overflow:hidden; }
+:root[data-theme="light"] .grid { background:rgba(0,0,0,.08); }
 .grid > div { background:rgba(14,17,23,.92); padding:9px 11px; }
+:root[data-theme="light"] .grid > div { background:rgba(255,255,255,.94); }
 .grid .k { font-size:8.5px; letter-spacing:.15em; text-transform:uppercase; color:#64798f; }
 .grid .v { font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;
            font-size:12.5px; color:#dce9f4; margin-top:3px;
            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-
+:root[data-theme="light"] .grid .v { color:#22303e; }
 #log { margin-top:12px; font-family:"Cascadia Mono",Consolas,ui-monospace,monospace;
-       font-size:11px; max-height:210px; overflow-y:auto; }
+       font-size:11px; max-height:44vh; overflow-y:auto; }
 #log::-webkit-scrollbar { width:6px; }
 #log::-webkit-scrollbar-thumb { background:#2a3340; border-radius:3px; }
-#log .r { display:grid; grid-template-columns:52px 1fr 118px 56px; gap:9px;
-          padding:3px 2px; border-bottom:1px solid rgba(255,255,255,.045); }
+#log .r { display:grid; grid-template-columns:52px 1fr 120px; gap:9px;
+          padding:3px 2px; border-bottom:1px solid rgba(255,255,255,.05); }
 #log .t { color:#546a80; }
 #log .u { color:#c3d4e3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #log .m { color:#6f8ba3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-#log .c { color:#3ddc84; text-align:right; }
-
 #foot { display:flex; justify-content:space-between; align-items:baseline;
         margin-top:11px; padding-top:9px; border-top:1px solid rgba(255,255,255,.09);
         font-family:"Cascadia Mono",Consolas,ui-monospace,monospace; font-size:10.5px;
-        color:#5d7governing; }
-#foot { color:#5d7288; }
+        color:#5d7288; }
 #foot b { color:#3ddc84; font-weight:400; font-size:13px; }
 
-#stale { display:none; font-size:10px; color:#ffb020; letter-spacing:.1em;
-         text-transform:uppercase; }
-body.stale #stale { display:block; }
-body.stale #orb { background:#475569 !important; box-shadow:none !important; }
+/* A frosted label chip for a hovered node. Positioned in JS. */
+#tip { position:fixed; padding:5px 10px; border-radius:8px; font-size:12px;
+       background:rgba(12,16,22,.82); color:#eaf2fb; border:1px solid rgba(255,255,255,.14);
+       box-shadow:0 8px 24px rgba(0,0,0,.4); pointer-events:none; display:none;
+       max-width:320px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+       backdrop-filter:blur(10px); z-index:5; }
+:root[data-theme="light"] #tip { background:rgba(250,251,253,.92); color:#1c2733;
+       border-color:rgba(0,0,0,.12); }
+#tip .kind { font-size:8.5px; letter-spacing:.14em; text-transform:uppercase;
+             color:#7d93a8; margin-right:7px; }
 </style>
 </head>
 <body class="w-clear">
-
-  <div id="bar">
-    <div id="orb"></div>
-    <div id="weather">clear</div>
-    <div id="said" class="quiet">Nimbus is listening.</div>
-    <div id="stale">no signal</div>
-    <div id="dials">
-      <div class="dial" id="lat">
-        <div class="k">latency</div>
-        <div class="v" id="latv">—</div>
-        <div id="latbar"><div id="latfill"></div></div>
-      </div>
-      <div class="dial">
-        <div class="k">route</div>
-        <div class="v" id="route">—</div>
-      </div>
-    </div>
-    <div id="zero">$0.00</div>
-  </div>
+  <canvas id="sky"></canvas>
+  <div id="caption" class="quiet">Nimbus is here.</div>
+  <div id="tip"></div>
+  <div id="zero">$0.00</div>
+  <div id="stale">no signal</div>
 
   <div id="deck">
     <div class="grid">
@@ -157,136 +128,547 @@ body.stale #orb { background:#475569 !important; box-shadow:none !important; }
   </div>
 
 <script>
-// ---------------------------------------------------------------------------
-// One poller, one render. No framework: this window has to start instantly and
-// sit in memory all day next to Whisper and a 3B model, so every megabyte of
-// runtime it does not have is a megabyte the assistant does.
-
+"use strict";
+// ===========================================================================
+// 0 · PLUMBING (preserved from the old HUD: port discovery, click-through, deck)
 const $ = (id) => document.getElementById(id);
-const invoke = window.__TAURI__ ? window.__TAURI__.invoke : null;
+const invoke = (window.__TAURI__ && window.__TAURI__.invoke) ? window.__TAURI__.invoke : null;
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+let PORT = 8787, deckOpen = false;
 
-let PORT = 8787;
-let expanded = false;
-let lastStatus = "idle";
+async function findPort(){ if(!invoke) return 8787; try { return await invoke("hud_port"); } catch { return 8787; } }
+async function get(path){ const r = await fetch(`http://127.0.0.1:${PORT}${path}`,{cache:"no-store"}); if(!r.ok) throw new Error(r.status); return r.json(); }
 
-async function findPort() {
-  if (!invoke) return 8787;
-  try { return await invoke("hud_port"); } catch { return 8787; }
+// Clicks pass THROUGH the window unless there is something to click: a hovered node
+// or the open deck. Same rule as before, extended from "busy" to "hovering".
+let clickThrough = true;
+function setClickThrough(capture){
+  const wantThrough = !capture;
+  if(wantThrough === clickThrough) return;
+  clickThrough = wantThrough;
+  if(invoke) invoke("set_click_through",{ ignore: wantThrough }).catch(()=>{});
 }
 
-async function get(path) {
-  const r = await fetch(`http://127.0.0.1:${PORT}${path}`, { cache: "no-store" });
-  if (!r.ok) throw new Error(r.status);
-  return r.json();
+// ===========================================================================
+// 1 · CANVAS & COORDINATES
+const cv = $("sky"), ctx = cv.getContext("2d", { alpha:true });
+let DPR=1, cw=0, ch=0, C={x:0,y:0}, R=1;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 2);
+  cw = window.innerWidth; ch = window.innerHeight;
+  cv.width = Math.round(cw*DPR); cv.height = Math.round(ch*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  C = { x: cw/2, y: ch/2 };
+  R = 0.42 * Math.min(cw, ch);
+}
+let rzT=null;
+window.addEventListener("resize", ()=>{ clearTimeout(rzT); rzT=setTimeout(resize,120); });
+resize();
+
+const GOLD = 2.399963229728653;           // golden angle, radians
+const TAU = Math.PI*2;
+const clamp = (v,a,b)=> v<a?a : v>b?b : v;
+const lerp = (a,b,t)=> a+(b-a)*t;
+const smooth = (t)=>{ t=clamp(t,0,1); return t*t*(3-2*t); };
+function hash01(str){ let h=2166136261>>>0; str=String(str);
+  for(let i=0;i<str.length;i++){ h^=str.charCodeAt(i); h=Math.imul(h,16777619); }
+  return (h>>>0)/4294967295; }
+function angWrap(a){ while(a>Math.PI)a-=TAU; while(a<-Math.PI)a+=TAU; return a; }
+
+// ===========================================================================
+// 2 · THEME (both directions matter; glow in dark, shadow in light)
+function readTheme(){
+  const forced = document.documentElement.getAttribute("data-theme");
+  if(forced) return forced;
+  return (window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+}
+let THEME = readTheme();
+const PAL = {
+  dark: {
+    sky0:"#0b1220", sky1:"#131a26", coreFill:"#fff3e0", coreGlow:"#ffcf8f",
+    convo:"#7dd3fc", gather:"#38bdf8", storm:"#56637a", bolt:"#dfe7ff",
+    ice:"#cfe8ff", iceEdge:"#a5c8ff", skill:"#9fb3c8", skillEdge:"#d8c4a0",
+    know:"#aab6cc", rain:"#bcd4e6", fog:"#1a2230", edge:"#8fa6c0", add:true,
+  },
+  light: {
+    sky0:"#eef3f8", sky1:"#e2e9f1", coreFill:"#fffaf2", coreGlow:"#f4b26a",
+    convo:"#2f9fd8", gather:"#0ea5e9", storm:"#b9c3d0", bolt:"#8a6d2f",
+    ice:"#4a86c4", iceEdge:"#2f6aa8", skill:"#5a6b80", skillEdge:"#8a6f45",
+    know:"#8ea2bd", rain:"#6b8ba6", fog:"#d3dbe6", edge:"#6b7c90", add:false,
+  },
+};
+function pal(){ return PAL[THEME]; }
+if(window.matchMedia) matchMedia("(prefers-color-scheme: light)").addEventListener("change", ()=>{ THEME = readTheme(); });
+
+// ===========================================================================
+// 3 · NODE MODEL
+// Every node eases toward a polar target (r,theta); positions are px but derived
+// from a fraction of R so they survive a resize. Types differ in placement, shape
+// and behaviour — not colour alone, so it reads in light, dark and colourblind.
+const SKILL_SECTOR = { code:0, media:60, system:120, web:180, notes:240, autonomy:300 };
+const KNOW_SECTOR  = { knowledge:210, projects:270, journal:330, skills:30, "second-brain":150, other:150 };
+const SEARCH_TOOLS = new Set(["web_search","look_up","search_brain","search_notes","search_code","find_file"]);
+
+const nodes = new Map();       // id -> node
+let coreNode = null;
+let lastTurnId = null;         // to detect the newest conversation
+const boltQueue = [];          // active lightning bolts
+let sunbreak = 0;              // speaking-clause flash timer
+
+function makeCore(){
+  return { id:"core", type:"core", f:0, ftgt:0, theta:0, thetaBase:0, shear:0,
+           r:0, x:C.x, y:C.y, vx:0, vy:0, born:performance.now(), rigid:true, w:1 };
+}
+function place(type, key, extra){
+  // returns { ftgt, thetaBase }
+  if(type==="conversation"){
+    const idx = extra.recency;               // 0 = newest
+    const ageN = clamp(idx/50, 0, 1);
+    return { ftgt: lerp(0.20, 0.42, ageN), thetaBase: (extra.turnId*GOLD) % TAU };
+  }
+  if(type==="memory"){
+    const base = extra.provTheta != null ? extra.provTheta
+      : ({fact:30, preference:90, state:150}[extra.kind]||30) * Math.PI/180;
+    return { ftgt: 0.74 + (hash01(key)-0.5)*0.12, thetaBase: base + (hash01(key)-0.5)*0.1 };
+  }
+  if(type==="skill" || type==="search"){
+    const deg = (SKILL_SECTOR[extra.sector] ?? 120) + (hash01(key)-0.5)*50;
+    const f = type==="search" ? 0.30 : 0.50 + (hash01(key)-0.5)*0.08;
+    return { ftgt:f, thetaBase: deg*Math.PI/180 };
+  }
+  if(type==="knowledge"){
+    const deg = (KNOW_SECTOR[extra.folder] ?? 150) + (hash01(key)-0.5)*50;
+    return { ftgt: 0.66 + (hash01(key)-0.5)*0.1, thetaBase: deg*Math.PI/180 };
+  }
+  return { ftgt:0.5, thetaBase: hash01(key)*TAU };
+}
+function spawn(type, id, label, extra){
+  const p = place(type, id, extra||{});
+  const now = performance.now();
+  const startTheta = p.thetaBase;
+  const n = {
+    id, type, label:label||"", detail:(extra&&extra.detail)||type,
+    ftgt:p.ftgt, thetaBase:p.thetaBase, shear:0,
+    f:0.02, theta:startTheta, r:0.02*R,
+    x: C.x + Math.cos(startTheta)*8, y: C.y + Math.sin(startTheta)*8,
+    vx:0, vy:0, born:now, w:(extra&&extra.w)||1,
+    rigid:(type==="memory"), kind:(extra&&extra.kind)||"", sector:(extra&&extra.sector)||"",
+    provTurn:(extra&&extra.provTurn)||null, freeze:(type==="memory"?now:0),
+    createdTs:(extra&&extra.createdTs)||0, ttlState:(extra&&extra.kind)==="state",
+    dieAt:0, hits:(extra&&extra.hits)||0,
+  };
+  nodes.set(id, n);
+  return n;
 }
 
-function setWeather(w) {
-  document.body.className = document.body.className
-    .replace(/\bw-\w+\b/g, "").trim();
-  document.body.classList.add(`w-${w || "clear"}`);
-}
+// Rebuild the node set from a /graph payload, preserving positions of survivors and
+// animating births. This is where liquid talk and frozen memory are decided.
+function ingestGraph(g){
+  if(!coreNode){ coreNode = makeCore(); nodes.set("core", coreNode); }
+  const keep = new Set(["core"]);
 
-function renderState(s) {
-  document.body.classList.remove("stale");
-  setWeather(s.weather);
-  $("weather").textContent = s.weather;
-
-  document.body.classList.toggle("awake", !!s.awake || s.status !== "idle");
-  document.body.classList.toggle("listening", s.status === "listening");
-
-  // What it says, in priority order: its reply, then what it heard, then nothing.
-  // "Nimbus is listening." is the resting line, deliberately quiet — design B.
-  const line = s.said || s.heard || "";
-  $("said").textContent = line || "Nimbus is listening.";
-  $("said").classList.toggle("quiet", !line);
-
-  // A · the dials. Latency against its OWN tier budget, not a fixed number: a deep
-  // reasoning answer is allowed 2.5s and colouring it red would be a lie.
-  if (s.latency_ms > 0) {
-    $("latv").textContent = (s.latency_ms / 1000).toFixed(2) + "s";
-    const pct = Math.min(100, (s.latency_ms / (s.budget_ms || 2000)) * 100);
-    $("latfill").style.width = pct + "%";
-    $("latfill").classList.toggle("over", pct > 100);
-    $("latv").className = "v " + (pct > 100 ? "warn" : "good");
-  } else {
-    $("latv").textContent = "—"; $("latv").className = "v";
-    $("latfill").style.width = "0%";
+  // resolve provenance: for each memory, the most recent turn at or before it
+  const turns = (g.turns||[]).map(t=>({ ...t, tsNum: Number(t.ts)||0 }))
+                             .sort((a,b)=> a.tsNum-b.tsNum);
+  function provFor(created){
+    let best=null; for(const t of turns){ if(t.tsNum<=created) best=t; else break; } return best;
   }
 
-  $("route").textContent = s.model ? s.model.split("/").pop().slice(0, 14) : "—";
-  $("d-prov").textContent = s.provider || "—";
-  $("d-model").textContent = s.model || "—";
-  const d = s.failover_depth;
-  $("d-depth").textContent = d === null || d === undefined ? "—" : String(d);
-  // Depth 0 means the model we CHOSE answered. Anything else means the routing
-  // table is describing something other than what actually served you.
-  $("d-depth").className = "v " + (d === 0 ? "good" : d > 0 ? "warn" : "");
-  $("d-tools").textContent = (s.tools && s.tools.length) ? s.tools.join(", ") : "—";
+  // conversations (newest first in payload)
+  (g.turns||[]).forEach((t, i)=>{
+    const id = "turn-"+t.id; keep.add(id);
+    if(!nodes.has(id)){
+      spawn("conversation", id, (t.heard||"").slice(0,80)||"(spoke)",
+            { recency:i, turnId:Number(t.id)||i, detail:(t.provider||"")+"/"+(t.model||""),
+              outcome:t.outcome, tools:t.tools||[] });
+    } else {
+      const n = nodes.get(id); const ageN = clamp(i/50,0,1);
+      n.ftgt = lerp(0.20,0.42,ageN); n.recency=i; n.tools=t.tools||[];
+    }
+  });
 
-  // Idle: let clicks through to whatever is underneath. The bar earns the cursor
-  // only when it has something to say.
-  const busy = s.status !== "idle" || expanded;
-  if (invoke && busy !== (lastStatus !== "idle")) {
-    invoke("set_click_through", { ignore: !busy }).catch(() => {});
+  // memory — freeze animation only fires for genuinely new crystals
+  (g.memory||[]).forEach(m=>{
+    const id = "mem-"+m.id; keep.add(id);
+    if(!nodes.has(id)){
+      const prov = provFor(Number(m.created)||0);
+      const provTheta = prov ? ((Number(prov.id)*GOLD)%TAU) : null;
+      spawn("memory", id, (m.text||"").slice(0,80),
+            { kind:m.kind, createdTs:Number(m.created)||0, hits:m.hits||0,
+              provTurn: prov?("turn-"+prov.id):null, provTheta, detail:"taught "+m.kind });
+    }
+  });
+
+  // skills / searches
+  (g.skills||[]).forEach(s=>{
+    const isSearch = s.search || SEARCH_TOOLS.has(s.name);
+    const id = "tool-"+s.name; keep.add(id);
+    if(!nodes.has(id)){
+      spawn(isSearch?"search":"skill", id, (s.name||"").replace(/_/g," "),
+            { sector:s.sector, w:1+Math.log2(1+(s.uses||1)), detail:(s.uses||0)+" uses" });
+    } else { nodes.get(id).w = 1+Math.log2(1+(s.uses||1)); }
+  });
+
+  // knowledge
+  (g.knowledge||[]).forEach(k=>{
+    const id = "know-"+(k.stem||k.path); keep.add(id);
+    if(!nodes.has(id)) spawn("knowledge", id, (k.stem||"").slice(0,80),
+        { folder:k.folder, detail:"note · "+(k.folder||"") , backlinks:k.backlinks||[] });
+    else nodes.get(id).backlinks = k.backlinks||[];
+  });
+
+  // retire anything the server no longer lists (evaporate)
+  for(const [id,n] of nodes){
+    if(!keep.has(id) && !n.dieAt) n.dieAt = performance.now();
   }
-  lastStatus = s.status;
 }
 
-function renderLedger(l) {
-  $("f-cost").textContent = "$" + Number(l.cost || 0).toFixed(4);
-  $("f-left").textContent =
-    `${l.calls || 0} calls · ${(l.providers || []).length} providers · ${l.paid_calls || 0} paid`;
-}
+// ===========================================================================
+// 4 · LIVE STATE + the wow (lightning to what it is consulting)
+let ST = { status:"idle", weather:"clear", awake:false, said:"", heard:"",
+           tools:[], latency_ms:0, budget_ms:2000, consulting:{}, age_s:0 };
+let stormLevel = 0;            // 0..1 eased weather intensity for thinking
+let inhale = 0;                // listening pull
+let clearing = 0;             // speaking brightness
 
-function renderRecent(turns) {
-  $("log").innerHTML = (turns || []).map(t => {
-    const when = t.ts ? new Date(t.ts * 1000).toLocaleTimeString([], {
-      hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
-    const model = (t.model || "").split("/").pop() || "—";
-    const tools = (t.tools || []).length ? ` · ${t.tools.join(",")}` : "";
-    return `<div class="r"><span class="t">${when}</span>` +
-           `<span class="u">${esc(t.heard || "")}</span>` +
-           `<span class="m">${esc(model)}${esc(tools)}</span>` +
-           `<span class="c">$0.0000</span></div>`;
-  }).join("");
-}
-
-const esc = (s) => String(s).replace(/[&<>"]/g,
-  c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
-
-// Click the $0 to open the instrument. It is the most load-bearing number in the
-// product, so it is also the handle for the panel that proves it.
-$("zero").addEventListener("click", async () => {
-  expanded = !expanded;
-  document.body.classList.toggle("expanded", expanded);
-  if (invoke) {
-    await invoke("toggle_expanded", { expanded }).catch(() => {});
-    await invoke("set_click_through", { ignore: false }).catch(() => {});
+function consultTargets(){
+  // Prefer the honest signal the agent set; fall back to a token match on what was
+  // heard plus the tools in flight, so the storm still strikes something true.
+  const ids = new Set();
+  const c = ST.consulting||{};
+  (c.memory||[]).forEach(mid=> ids.add("mem-"+mid));
+  (c.knowledge||[]).forEach(st=> ids.add("know-"+st));
+  (c.skills||[]).forEach(nm=> ids.add("tool-"+nm));
+  if(ids.size===0){
+    const words = (ST.heard||"").toLowerCase().match(/[a-z]{4,}/g)||[];
+    for(const [id,n] of nodes){
+      if(n.type==="memory"){
+        const t=(n.label||"").toLowerCase();
+        if(words.some(w=> t.includes(w))) ids.add(id);
+      }
+    }
+    (ST.tools||[]).forEach(nm=> ids.add("tool-"+nm));
   }
-  if (expanded) refreshSlow();
+  return [...ids].map(id=>nodes.get(id)).filter(Boolean);
+}
+let lastBolt = 0;
+function maybeLightning(now){
+  if(ST.status!=="thinking" && ST.status!=="acting") return;
+  const gap = lerp(700, 260, stormLevel);
+  if(now - lastBolt < gap) return;
+  const targets = consultTargets();
+  if(!targets.length) return;
+  const tgt = targets[(Math.random()*targets.length)|0];
+  boltQueue.push({ to:tgt, born:now, life: lerp(90,170,Math.random()) });
+  tgt._struck = now;
+  lastBolt = now;
+}
+
+// ===========================================================================
+// 5 · PHYSICS  (springs in polar; short-range repulsion via a spatial hash)
+const CELL = 44;
+function step(dt){
+  const idle = ST.status==="idle";
+  const grid = new Map();
+  for(const n of nodes.values()){
+    if(n.type==="core") continue;
+    // differential rotation (the shear); nearly frozen at idle
+    const omega = (0.9 - 0.65*clamp(n.ftgt,0,1)) * (idle?0.15:1) * Math.PI/180;
+    n.shear += omega*dt;
+    let ftgt = n.ftgt;
+    if(ST.status==="listening") ftgt *= (1 - 0.12*inhale);     // inhale
+    if(ST.awake) ftgt *= 0.96;                                 // attend
+    const rt = ftgt*R, tt = n.thetaBase + n.shear;
+    n.r += (rt - n.r)*0.08;
+    n.theta += angWrap(tt - n.theta)*0.02;
+    const tx = C.x + Math.cos(n.theta)*n.r, ty = C.y + Math.sin(n.theta)*n.r;
+    n.vx += (tx-n.x)*0.12; n.vy += (ty-n.y)*0.12;
+    if(!n.rigid && !idle){                                     // brownian, off at idle
+      n.vx += (Math.random()-0.5)*0.15; n.vy += (Math.random()-0.5)*0.15;
+    }
+    const gx=(n.x/CELL)|0, gy=(n.y/CELL)|0; const key=gx+","+gy;
+    (grid.get(key)||grid.set(key,[]).get(key)).push(n);
+  }
+  // repulsion, only near pairs, only for non-rigid
+  for(const n of nodes.values()){
+    if(n.type==="core"||n.rigid) continue;
+    const gx=(n.x/CELL)|0, gy=(n.y/CELL)|0;
+    for(let ox=-1;ox<=1;ox++) for(let oy=-1;oy<=1;oy++){
+      const cell=grid.get((gx+ox)+","+(gy+oy)); if(!cell) continue;
+      for(const m of cell){ if(m===n) continue;
+        const dx=n.x-m.x, dy=n.y-m.y; const d2=dx*dx+dy*dy;
+        if(d2>0 && d2<CELL*CELL){ const d=Math.sqrt(d2); const f=(1-d/CELL); const ff=f*f*0.6;
+          n.vx += (dx/d)*ff; n.vy += (dy/d)*ff; }
+      }
+    }
+  }
+  for(const n of nodes.values()){
+    if(n.type==="core"){ n.x=C.x; n.y=C.y; continue; }
+    n.vx*=0.86; n.vy*=0.86; n.x+=n.vx; n.y+=n.vy;
+  }
+  // eased weather scalars
+  const wantStorm = (ST.status==="thinking"||ST.status==="acting")
+    ? lerp(0.4,1, clamp(ST.latency_ms/(ST.budget_ms||2000),0,1)) : 0;
+  stormLevel += (wantStorm-stormLevel)*0.04;
+  inhale += ((ST.status==="listening"?1:0)-inhale)*0.06;
+  clearing += ((ST.status==="speaking"?1:0)-clearing)*0.06;
+}
+
+// ===========================================================================
+// 6 · RENDER
+let fogSprites = null;
+function buildFog(){
+  fogSprites = [];
+  for(let i=0;i<3;i++){
+    const s=document.createElement("canvas"); const R2=420; s.width=s.height=R2*2;
+    const c=s.getContext("2d");
+    for(let b=0;b<26;b++){ const x=Math.random()*R2*2, y=Math.random()*R2*2, r=80+Math.random()*180;
+      const g=c.createRadialGradient(x,y,0,x,y,r); g.addColorStop(0,"rgba(255,255,255,.05)");
+      g.addColorStop(1,"rgba(255,255,255,0)"); c.fillStyle=g; c.beginPath(); c.arc(x,y,r,0,TAU); c.fill(); }
+    fogSprites.push({ cv:s, x:Math.random()*cw, y:Math.random()*ch,
+                      vx:(Math.random()-0.5)*4, vy:(Math.random()-0.5)*3, s:1+Math.random()*0.6 });
+  }
+}
+function drawBackground(t){
+  const p=pal();
+  const g=ctx.createLinearGradient(0,0,0,ch); g.addColorStop(0,p.sky0); g.addColorStop(1,p.sky1);
+  // storm darkens the sky
+  ctx.globalAlpha = 1; ctx.fillStyle=g; ctx.fillRect(0,0,cw,ch);
+  if(stormLevel>0.01){ ctx.globalAlpha = 0.35*stormLevel; ctx.fillStyle = THEME==="dark"?"#05070c":"#c2ccd8";
+    ctx.fillRect(0,0,cw,ch); ctx.globalAlpha=1; }
+  // drifting fog
+  if(!fogSprites) buildFog();
+  const fogA = (THEME==="dark"?0.5:0.35) * (0.5+0.5*stormLevel);
+  ctx.globalAlpha = fogA;
+  for(const f of fogSprites){
+    f.x += f.vx*0.016*(ST.status==="idle"?0.3:1); f.y += f.vy*0.016*(ST.status==="idle"?0.3:1);
+    if(f.x<-500)f.x=cw+400; if(f.x>cw+500)f.x=-400; if(f.y<-500)f.y=ch+400; if(f.y>ch+500)f.y=-400;
+    ctx.drawImage(f.cv, f.x-420*f.s, f.y-420*f.s, 840*f.s, 840*f.s);
+  }
+  ctx.globalAlpha = 1;
+}
+function edgeColor(a){ const p=pal(); const hex=p.edge;
+  return hexA(hex, a); }
+function hexA(hex,a){ const n=parseInt(hex.slice(1),16); const r=(n>>16)&255,g=(n>>8)&255,b=n&255;
+  return `rgba(${r},${g},${b},${a})`; }
+
+function drawEdges(){
+  const p=pal();
+  ctx.lineWidth=0.8;
+  for(const n of nodes.values()){
+    if(n.type==="conversation"){
+      // condensation filament to the core
+      ctx.strokeStyle = edgeColor(0.10 + (n.recency===0?0.18:0));
+      curve(n.x,n.y, C.x,C.y);
+    } else if(n.type==="memory" && n.provTurn && nodes.has(n.provTurn)){
+      const t=nodes.get(n.provTurn);
+      ctx.strokeStyle = hexA(p.ice, 0.10);
+      curve(n.x,n.y, t.x,t.y);
+    } else {
+      ctx.strokeStyle = edgeColor(0.06);
+      curve(n.x,n.y, C.x,C.y);
+    }
+  }
+  // faint knowledge backlink mesh
+  ctx.strokeStyle = edgeColor(0.05);
+  for(const n of nodes.values()){
+    if(n.type!=="knowledge" || !n.backlinks) continue;
+    for(const bl of n.backlinks){ const m=nodes.get("know-"+bl); if(m){ line(n.x,n.y,m.x,m.y); } }
+  }
+}
+function curve(x1,y1,x2,y2){ const mx=(x1+x2)/2+(y2-y1)*0.12, my=(y1+y2)/2+(x1-x2)*0.12;
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.quadraticCurveTo(mx,my,x2,y2); ctx.stroke(); }
+function line(x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+
+function drawCore(t){
+  const p=pal();
+  const breath = 1 + 0.03*Math.sin(t*0.0006*TAU);         // 0.1 Hz
+  let cr = clamp(0.15*R, 44, 66) * breath;
+  cr *= (1 + 0.10*inhale + 0.12*clearing);
+  // warm mass
+  const g=ctx.createRadialGradient(C.x,C.y,0, C.x,C.y,cr*2.4);
+  g.addColorStop(0, p.coreFill); g.addColorStop(0.35, hexA(p.coreGlow,0.9));
+  g.addColorStop(1, hexA(p.coreGlow,0));
+  if(p.add) ctx.globalCompositeOperation="lighter";
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(C.x,C.y,cr*2.4,0,TAU); ctx.fill();
+  ctx.globalCompositeOperation="source-over";
+  // roiling centre
+  const c2=ctx.createRadialGradient(C.x,C.y,0,C.x,C.y,cr);
+  c2.addColorStop(0, p.coreFill); c2.addColorStop(1, hexA(p.coreGlow,0.15));
+  ctx.fillStyle=c2; ctx.beginPath(); ctx.arc(C.x,C.y,cr,0,TAU); ctx.fill();
+  // listening ripples
+  if(ST.status==="listening"){ const ph=(t*0.001)%1;
+    ctx.strokeStyle=hexA(p.gather, 0.5*(1-ph)); ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(C.x,C.y, cr+ph*cr*1.6, 0,TAU); ctx.stroke(); }
+  coreNode._r = cr;
+}
+
+function nodeAlpha(n, now){
+  let a=1;
+  const age = now-n.born;
+  if(age<700) a*=smooth(age/700);                 // birth fade-in
+  if(n.dieAt){ const d=(now-n.dieAt)/1200; a*=clamp(1-d,0,1); }
+  if(n.type==="conversation"){ const ageN=clamp((n.recency||0)/50,0,1); a*=lerp(1,0.4,ageN); }
+  if(n.ttlState){ const days=(Date.now()/1000 - n.createdTs)/86400; if(days>3) a*=clamp(1-(days-3),0,1); }
+  return a;
+}
+function drawNode(n, now){
+  if(n.type==="core") return;
+  const p=pal(); const a=nodeAlpha(n, now); if(a<=0.01) return;
+  const struck = n._struck && (now-n._struck<600) ? (1-(now-n._struck)/600) : 0;
+  ctx.save(); ctx.globalAlpha=a;
+  if(n.type==="conversation"){
+    const ageN=clamp((n.recency||0)/50,0,1); const rad=lerp(9,5,ageN);
+    if(p.add) ctx.globalCompositeOperation="lighter";
+    const g=ctx.createRadialGradient(n.x,n.y,0,n.x,n.y,rad*1.8);
+    g.addColorStop(0, hexA(p.convo,0.9)); g.addColorStop(1, hexA(p.convo,0));
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(n.x,n.y,rad*1.8,0,TAU); ctx.fill();
+    ctx.globalCompositeOperation="source-over";
+    ctx.fillStyle=p.convo; ctx.beginPath(); ctx.arc(n.x,n.y,rad,0,TAU); ctx.fill();
+    ctx.fillStyle="rgba(255,255,255,.85)"; ctx.beginPath();
+    ctx.arc(n.x-rad*0.3,n.y-rad*0.3,rad*0.3,0,TAU); ctx.fill();
+  } else if(n.type==="memory"){
+    const grow = clamp((now-n.freeze)/800,0,1); const sz=lerp(10,18,clamp((n.hits||0)/8,0,1))*smooth(grow);
+    drawCrystal(n.x,n.y,sz, hexA(p.ice,0.95), hexA(p.iceEdge,0.9));
+    if(struck>0){ ctx.globalAlpha=a*struck; drawCrystal(n.x,n.y,sz*1.3, "rgba(255,255,255,.6)", "rgba(255,255,255,.6)"); ctx.globalAlpha=a; }
+  } else if(n.type==="skill"){
+    drawShard(n.x,n.y, 6+2*(n.w||1), p.skill, p.skillEdge);
+  } else if(n.type==="search"){
+    ctx.fillStyle=hexA(p.rain,0.8); ctx.beginPath(); ctx.ellipse(n.x,n.y,3,7,0,0,TAU); ctx.fill();
+  } else if(n.type==="knowledge"){
+    ctx.strokeStyle=hexA(p.know, 0.5); ctx.lineWidth=2.4;
+    ctx.beginPath(); ctx.moveTo(n.x-9,n.y+3); ctx.quadraticCurveTo(n.x,n.y-4,n.x+9,n.y+1); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawCrystal(x,y,s,fill,edge){
+  ctx.save(); ctx.translate(x,y); ctx.strokeStyle=edge; ctx.lineWidth=1.4; ctx.fillStyle=fill;
+  for(let i=0;i<6;i++){ ctx.rotate(TAU/6);
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(0,-s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,-s*0.6); ctx.lineTo(s*0.3,-s*0.8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0,-s*0.6); ctx.lineTo(-s*0.3,-s*0.8); ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0,0,s*0.22,0,TAU); ctx.fill(); ctx.restore();
+}
+function drawShard(x,y,s,fill,edge){
+  ctx.save(); ctx.translate(x,y); ctx.beginPath();
+  ctx.moveTo(0,-s); ctx.lineTo(s*0.9,s*0.7); ctx.lineTo(-s*0.9,s*0.7); ctx.closePath();
+  ctx.fillStyle=fill; ctx.fill(); ctx.lineWidth=1.2; ctx.strokeStyle=edge; ctx.stroke(); ctx.restore();
+}
+function drawBolts(now){
+  const p=pal();
+  for(let i=boltQueue.length-1;i>=0;i--){ const b=boltQueue[i]; const age=now-b.born;
+    if(age>b.life){ boltQueue.splice(i,1); continue; }
+    const a=1-age/b.life; ctx.save(); if(p.add) ctx.globalCompositeOperation="lighter";
+    ctx.strokeStyle=hexA(p.bolt, a); ctx.lineWidth=1.6; jag(C.x,C.y,b.to.x,b.to.y,3); ctx.restore();
+  }
+}
+function jag(x1,y1,x2,y2,depth){
+  ctx.beginPath(); ctx.moveTo(x1,y1);
+  const segs=5; for(let i=1;i<=segs;i++){ const t=i/segs;
+    const nx=lerp(x1,x2,t)+(Math.random()-0.5)*22*(1-t);
+    const ny=lerp(y1,y2,t)+(Math.random()-0.5)*22*(1-t); ctx.lineTo(nx,ny); }
+  ctx.stroke();
+}
+
+// ===========================================================================
+// 7 · FRAME LOOP  (adaptive fps; paused when hidden)
+let last=performance.now(), acc=0;
+function frame(now){
+  raf = requestAnimationFrame(frame);
+  const active = ST.status!=="idle" || hoverNode || deckOpen || boltQueue.length;
+  const targetDt = active ? 1000/60 : 1000/30;
+  const dt=Math.min(now-last, 60); last=now; acc+=dt;
+  if(acc < targetDt-1) return; acc=0;
+  step(dt/1000*60/60 * (dt/16.67));   // normalize to ~per-frame
+  maybeLightning(now);
+  drawBackground(now);
+  drawEdges();
+  drawCore(now);
+  const arr=[...nodes.values()].sort((a,b)=> (a.type==="memory")-(b.type==="memory"));
+  for(const n of arr) drawNode(n, now);
+  drawBolts(now);
+  // retire fully-dead nodes
+  for(const [id,n] of nodes){ if(n.dieAt && now-n.dieAt>1300) nodes.delete(id); }
+}
+let raf=requestAnimationFrame(frame);
+document.addEventListener("visibilitychange", ()=>{
+  if(document.hidden){ cancelAnimationFrame(raf); raf=0; }
+  else if(!raf){ last=performance.now(); raf=requestAnimationFrame(frame); }
 });
 
-async function tick() {
-  try {
-    renderState(await get("/state"));
-  } catch {
-    // A HUD showing a confident stale frame is worse than one admitting it is blind.
-    document.body.classList.add("stale");
-    $("said").textContent = "Nimbus isn't running.";
-    $("said").classList.add("quiet");
+// ===========================================================================
+// 8 · INTERACTION  (hover label, click core -> deck, spotlight)
+let hoverNode=null;
+function nodeAt(mx,my){
+  let best=null, bd=26*26;
+  if(coreNode){ const dx=mx-C.x,dy=my-C.y; if(dx*dx+dy*dy < (coreNode._r||50)*(coreNode._r||50)) return coreNode; }
+  for(const n of nodes.values()){ if(n.type==="core") continue;
+    const dx=mx-n.x,dy=my-n.y; const d=dx*dx+dy*dy; if(d<bd){ bd=d; best=n; } }
+  return best;
+}
+cv.addEventListener("mousemove", e=>{
+  hoverNode = nodeAt(e.clientX,e.clientY);
+  const tip=$("tip");
+  if(hoverNode && hoverNode.type!=="core"){
+    tip.style.display="block"; tip.style.left=(e.clientX+14)+"px"; tip.style.top=(e.clientY+14)+"px";
+    tip.innerHTML=`<span class="kind">${esc(hoverNode.type)}</span>${esc(hoverNode.label||hoverNode.detail)}`;
+  } else tip.style.display="none";
+  setClickThrough(!!hoverNode || deckOpen);
+  document.body.style.cursor = hoverNode ? "pointer" : "default";
+});
+cv.addEventListener("mouseleave", ()=>{ hoverNode=null; $("tip").style.display="none"; setClickThrough(deckOpen); });
+cv.addEventListener("click", async e=>{
+  const n=nodeAt(e.clientX,e.clientY);
+  if(n && n.type==="core"){
+    deckOpen=!deckOpen; document.body.classList.toggle("deck",deckOpen);
+    setClickThrough(deckOpen); if(deckOpen) refreshSlow();
   }
-}
+});
+$("zero").addEventListener("click", ()=>{
+  deckOpen=!deckOpen; document.body.classList.toggle("deck",deckOpen); setClickThrough(deckOpen); if(deckOpen) refreshSlow();
+});
 
-async function refreshSlow() {
-  try { renderLedger(await get("/ledger")); } catch {}
-  if (expanded) { try { renderRecent((await get("/recent")).turns); } catch {} }
+// ===========================================================================
+// 9 · POLLERS
+function applyState(s){
+  ST = Object.assign(ST, s);
+  document.body.classList.remove("stale");
+  const line = s.said || s.heard || "";
+  const cap=$("caption");
+  cap.textContent = line || "Nimbus is here.";
+  cap.classList.toggle("quiet", !line);
+  cap.classList.toggle("show", ST.status!=="idle" || !!line);
+  // deck readouts
+  $("d-prov").textContent=s.provider||"—"; $("d-model").textContent=s.model||"—";
+  const d=s.failover_depth; $("d-depth").textContent=(d==null)?"—":String(d);
+  $("d-tools").textContent=(s.tools&&s.tools.length)?s.tools.join(", "):"—";
 }
-
-(async () => {
-  PORT = await findPort();
-  await tick(); await refreshSlow();
-  // 4Hz is fast enough that a state change feels instant and slow enough to be free.
+async function tick(){
+  try{ applyState(await get("/state")); }
+  catch{ document.body.classList.add("stale"); ST.status="offline";
+    const cap=$("caption"); cap.textContent="Nimbus isn't running."; cap.classList.add("quiet","show"); }
+}
+let graphSig="";
+async function pollGraph(){
+  try{ const g=await get("/graph");
+    const sig=(g.counts?JSON.stringify(g.counts):"")+((g.turns&&g.turns[0]&&g.turns[0].id)||"");
+    if(sig!==graphSig){ graphSig=sig; ingestGraph(g); } }
+  catch{}
+}
+async function refreshSlow(){
+  try{ const l=await get("/ledger"); $("f-cost").textContent="$"+Number(l.cost||0).toFixed(4);
+    $("f-left").textContent=`${l.calls||0} calls · ${(l.providers||[]).length} providers · ${l.paid_calls||0} paid`; }catch{}
+  if(deckOpen){ try{ const r=await get("/recent");
+    $("log").innerHTML=(r.turns||[]).map(t=>{ const when=t.ts?new Date((Number(t.ts)||0)*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
+      const model=(t.model||"").split("/").pop()||"—"; const tools=(t.tools||[]).length?" · "+t.tools.join(","):"";
+      return `<div class="r"><span class="t">${when}</span><span class="u">${esc(t.heard||"")}</span><span class="m">${esc(model)}${esc(tools)}</span></div>`; }).join(""); }catch{} }
+}
+(async()=>{
+  PORT=await findPort();
+  if(invoke) invoke("set_click_through",{ignore:true}).catch(()=>{});
+  await tick(); await pollGraph(); await refreshSlow();
   setInterval(tick, 250);
+  setInterval(pollGraph, 3000);
   setInterval(refreshSlow, 5000);
 })();
 </script>
