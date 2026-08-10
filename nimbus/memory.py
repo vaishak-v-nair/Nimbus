@@ -65,6 +65,15 @@ CREATE TABLE IF NOT EXISTS recall_log (
 # Patterns that mean "this is worth keeping". Deliberately rules, not an LLM call:
 # extracting memories with a model would double the cost of every single turn, and
 # these catch the explicit cases, which are the ones people expect to be remembered.
+# Words a name capture must never accept. Mishearings put "my" and "son" here as
+# names; the list is small on purpose - it only needs the function words a garbled
+# "call me X" plausibly captures, not a dictionary.
+_NOT_NAMES = {
+    "my", "me", "you", "son", "sir", "madam", "mom", "dad", "a", "an", "the",
+    "it", "that", "this", "he", "she", "they", "him", "her", "them", "your",
+    "please", "now", "later", "anything", "something", "nothing", "whatever",
+}
+
 _PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("fact", re.compile(r"\b(?:remember|don'?t forget|keep in mind)\s+(?:that\s+)?(.{4,160})", re.I)),
     ("fact", re.compile(r"\bmy\s+(\w[\w\s]{2,40}?)\s+is\s+(.{2,80})", re.I)),
@@ -180,6 +189,17 @@ class Memory:
 
     def observe(self, utterance: str) -> list[str]:
         """Extract anything worth keeping from something the person just said."""
+        # NOTHING A MICROPHONE HALLUCINATED MAY CRYSTALLISE INTO MEMORY. The phantom
+        # filter guarded the live loop, and this path trusted its caller - so a
+        # Whisper invention on near-silence ("I love you. I love you. I love you
+        # too.") was stored as a PREFERENCE, permanent, recalled into prompts, and
+        # eventually spoken back. Garbage that expires is noise; garbage that
+        # persists is a false biography. Memory does its own gate-keeping now,
+        # whoever the caller is.
+        from .listen import is_phantom
+
+        if is_phantom(utterance or ""):
+            return []
         kept: list[str] = []
         text = utterance or ""
 
@@ -208,7 +228,14 @@ class Memory:
                 if pat.pattern.startswith(r"\bmy\s"):
                     piece = f"their {groups[0]} is {groups[1]}" if len(groups) > 1 else f"their {groups[0]}"
                 elif pat.pattern.startswith(r"\bcall me"):
-                    piece = f"their name is {groups[0]}"
+                    # A NAME is an identity claim, and mishearings produced "their
+                    # name is my" and "their name is son" - junk that then competed
+                    # with the real name in every lookup. A name capture must look
+                    # like a name: not a bare function word, not one letter.
+                    cand = groups[0].strip()
+                    if len(cand) < 2 or cand.lower() in _NOT_NAMES:
+                        continue
+                    piece = f"their name is {cand}"
                 elif pat.pattern.startswith(r"\bi(?:'m| am)"):
                     piece = f"they are {groups[0]}"
                 elif kind == "preference":

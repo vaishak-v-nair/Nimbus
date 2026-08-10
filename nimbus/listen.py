@@ -149,7 +149,12 @@ def _degenerate(words: list[str]) -> bool:
             while j + size <= len(words) and words[j:j + size] == block:
                 reps += 1
                 j += size
-            if reps >= 3 and (reps * size) >= len(words) * 0.6:
+            # Coverage floor at HALF the utterance: "I love you" x3 with a trailing
+            # "Thank you too" phantom tail is 9 repeated words of 16 - 56% - and the
+            # first floor (60%) let exactly that through into permanent memory. The
+            # loudest real-speech repeat ("no no no that's not what I meant") sits at
+            # 43%, so half keeps daylight between decoder loops and people.
+            if reps >= 3 and (reps * size) >= len(words) * 0.5:
                 return True
     return False
 

@@ -77,6 +77,27 @@ def main() -> int:
         real = "he asked how to make Nimbus as intelligent as Jarvis"
         check(m3.add_episode(real), "keeps an episode that is actually about something")
 
+        # ---- nothing hallucinated may crystallise --------------------------
+        # Every utterance below was decoded by Whisper FROM A LIVE MIC with nobody
+        # speaking, and the old observe() stored three of them permanently:
+        # "they love you" (preference), "their name is my", "their name is son".
+        # A wrong fact outlives the conversation that produced it - so the phantom
+        # gate now lives in memory itself, not only in the ear.
+        print()
+        from nimbus.memory import Memory as _M
+
+        m4 = _M(Path(td) / "m4.db")
+        for ghost in ("I love you. I love you. I love you too. I love you too. Thank you.",
+                      "Thank you for watching!",
+                      "Can you hear me? Can you hear me? Can you hear me? Can you hear me?"):
+            check(m4.observe(ghost) == [], f"a phantom stores nothing: {ghost[:44]!r}")
+        check(m4.observe("call me my") == [], "'their name is my' can never be stored")
+        check(m4.observe("call me son") == [], "junk name captures are rejected")
+        check(m4.observe("call me Vaishak") != [], "a real name still stores")
+        check(m4.observe("I'm vegetarian and my bank is HDFC") != [],
+              "real speech still creates memories - the gate is not a plug")
+        m4.db.close()
+
         for db in (m, m2, m3):
             db.db.close()
 
