@@ -89,6 +89,42 @@ def _row_ok(fmt: str, out: dict) -> bool:
     return bool(str(out.get("prompt", "")).strip()) and bool(str(out.get("completion", "")).strip())
 
 
+# Named extractors for schemas a flat field-map cannot express. Each takes a raw row
+# and returns the nimbus dict, or None to skip. The mappings come from the workflow's
+# plan; the licence gate and _row_ok still police everything they emit.
+def _x_plain(row: dict, mapping: dict, fmt: str):
+    return {k: ("" if _get(row, src) is None else str(_get(row, src)))
+            for k, src in mapping.items()}
+
+
+def _x_ultrafeedback(row: dict, mapping: dict, fmt: str):
+    # chosen/rejected are 2-message lists [{role,content},...]; keep only pairs with a
+    # real quality margin so the model learns from clear preferences, not coin flips.
+    ch, rj = row.get("chosen") or [], row.get("rejected") or []
+    if not ch or not rj:
+        return None
+    sc, sr = row.get("score_chosen"), row.get("score_rejected")
+    if isinstance(sc, (int, float)) and isinstance(sr, (int, float)) and (sc - sr) < 1.0:
+        return None
+    return {"prompt": str(row.get("prompt", "")),
+            "chosen": str(ch[-1].get("content", "")),
+            "rejected": str(rj[-1].get("content", ""))}
+
+
+def _x_helpsteer2(row: dict, mapping: dict, fmt: str):
+    # response_1/response_2 + a signed preference_strength; sign picks the winner.
+    ps = row.get("preference_strength")
+    if not isinstance(ps, (int, float)) or ps == 0:
+        return None
+    r1, r2 = str(row.get("response_1", "")), str(row.get("response_2", ""))
+    chosen, rejected = (r1, r2) if ps > 0 else (r2, r1)
+    return {"prompt": str(row.get("prompt", "")), "chosen": chosen, "rejected": rejected}
+
+
+EXTRACTORS = {"plain": _x_plain, "ultrafeedback": _x_ultrafeedback,
+              "helpsteer2": _x_helpsteer2}
+
+
 def ingest_one(spec: dict, seen: set) -> tuple[list, str]:
     from datasets import load_dataset
 
@@ -96,20 +132,23 @@ def ingest_one(spec: dict, seen: set) -> tuple[list, str]:
     lic = licence_of(hf_id)
     if not permitted(lic):
         return [], f"REFUSED licence={lic!r}"
-    fmt, mapping = spec["format"], spec["map"]
+    fmt, mapping = spec["format"], spec.get("map", {})
+    extract = EXTRACTORS[spec.get("extractor", "plain")]
     limit = int(spec.get("limit", 20000))
     try:
         ds = load_dataset(hf_id, spec.get("config"), split=spec.get("split", "train"),
                           streaming=True)
     except Exception as e:  # noqa: BLE001
-        return [], f"load failed: {type(e).__name__}: {e}"
+        return [], f"load failed: {type(e).__name__}: {str(e)[:80]}"
 
     out_rows, kept, n = [], 0, 0
     for row in ds:
         n += 1
-        if n > limit * 4 or kept >= limit:      # bound the stream
+        if n > limit * 6 or kept >= limit:      # bound the stream
             break
-        out = {k: _get(row, src) for k, src in mapping.items()}
+        out = extract(row, mapping, fmt)
+        if out is None:
+            continue
         out = {k: ("" if v is None else str(v)) for k, v in out.items()}
         if not _row_ok(fmt, out):
             continue
