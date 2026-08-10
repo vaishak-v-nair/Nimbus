@@ -54,3 +54,7 @@ data/nimbus_dataset/sft_ingested_staging.jsonl
 data/nimbus_dataset/sft_unified.jsonl
 data/nimbus_dataset/sft_subset.jsonl
 data/nimbus_dataset/dpo_subset.jsonl
+data/nimbus_dataset/TRAINING_STATUS.txt
+data/training_logs/
+data/nimbus_dataset/sft_adapter/
+data/nimbus_dataset/dpo_adapter/
