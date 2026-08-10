@@ -59,6 +59,8 @@ def main() -> int:
     ap.add_argument("--round", choices=["sft", "dpo"], default="sft",
                     help="which training round (sft first, then dpo)")
     ap.add_argument("--run", action="store_true", help="actually upload + start (else dry run)")
+    ap.add_argument("--skip-data", action="store_true",
+                    help="dataset already uploaded — re-push only the kernel (e.g. after a code fix)")
     args = ap.parse_args()
 
     cloud, script, ds_slug, kernel_slug = ROUNDS[args.round]
@@ -77,14 +79,17 @@ def main() -> int:
     api, user = _auth()
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
-        dsdir = td / "ds"
-        dsdir.mkdir()
-        (dsdir / cloud.name).write_bytes(cloud.read_bytes())
-        (dsdir / "dataset-metadata.json").write_text(json.dumps({
-            "title": f"Nimbus {args.round.upper()} unified", "id": f"{user}/{ds_slug}",
-            "licenses": [{"name": "CC-BY-4.0"}]}), encoding="utf-8")
-        print(f"uploading dataset {user}/{ds_slug} ({rows} examples)...")
-        api.dataset_create_new(str(dsdir), public=False, quiet=False)
+        if not args.skip_data:
+            dsdir = td / "ds"
+            dsdir.mkdir()
+            (dsdir / cloud.name).write_bytes(cloud.read_bytes())
+            (dsdir / "dataset-metadata.json").write_text(json.dumps({
+                "title": f"Nimbus {args.round.upper()} unified", "id": f"{user}/{ds_slug}",
+                "licenses": [{"name": "CC-BY-4.0"}]}), encoding="utf-8")
+            print(f"uploading dataset {user}/{ds_slug} ({rows} examples)...")
+            api.dataset_create_new(str(dsdir), public=False, quiet=False)
+        else:
+            print(f"reusing existing dataset {user}/{ds_slug} (skip-data)")
 
         kdir = td / "k"
         kdir.mkdir()

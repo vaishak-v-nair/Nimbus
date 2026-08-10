@@ -14,6 +14,14 @@ sft_unified.jsonl dataset -> paste this file -> Run All. Download
 
 import glob
 import json
+import subprocess
+import sys
+
+# Kaggle's base image ships torch + transformers but NOT trl/peft/bitsandbytes. The
+# kernel has internet on, so install them FIRST, before importing them - the previous
+# run died on `ModuleNotFoundError: No module named 'trl'` for exactly this reason.
+subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                "trl", "peft", "bitsandbytes", "accelerate", "datasets"], check=True)
 
 import torch
 from datasets import Dataset

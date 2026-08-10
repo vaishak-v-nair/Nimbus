@@ -21,6 +21,13 @@ It finds the input file wherever Kaggle mounts it, so the dataset name does not 
 import glob
 import json
 import os
+import subprocess
+import sys
+
+# Kaggle ships torch + transformers but NOT trl/peft/bitsandbytes; internet is on, so
+# install them before importing (same fix as the SFT kernel - a missing trl killed it).
+subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                "trl", "peft", "bitsandbytes", "accelerate", "datasets"], check=True)
 
 import torch
 from datasets import Dataset
