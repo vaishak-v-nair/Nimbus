@@ -63,7 +63,24 @@ GRAVITAS = Preset(
     reverb=0.12, reverb_decay=0.4, low_shelf_db=2.5, high_shelf_db=-2.0, drive=1.1,
 )
 
-PRESETS = {"sovereign": SOVEREIGN, "gravitas": GRAVITAS}
+# The butler register — a JARVIS-class British AI: calm, precise, quietly powerful.
+# Almost no theatre. A whisper of depth, a small clean room, and clarity; the voice
+# should sound like it is standing just behind your shoulder, not booming from a
+# cathedral. Pair with a British male base (kokoro:bm_george / bm_daniel).
+BUTLER = Preset(
+    semitones=-1.0, detune_cents=0.0, double_delay_ms=0.0, double_gain=0.0,
+    reverb=0.08, reverb_decay=0.3, low_shelf_db=2.0, high_shelf_db=1.0, drive=1.05,
+)
+
+PRESETS = {"sovereign": SOVEREIGN, "gravitas": GRAVITAS, "butler": BUTLER}
+
+# Named voice personas: a base voice paired with a character preset, so the whole
+# voice is one word in config. `fx:<preset>:<base>` still works for anything custom.
+VOICES = {
+    "jarvis":    "fx:butler:kokoro:bm_george",     # British AI butler
+    "sovereign": "fx:sovereign:kokoro:am_michael",  # cold, commanding (the Ultron-feel)
+    "gravitas":  "fx:gravitas:kokoro:am_michael",   # deep and calm, still Nimbus
+}
 
 
 def _pitch_shift(audio: np.ndarray, sr: int, semitones: float) -> np.ndarray:
@@ -173,8 +190,11 @@ def apply(audio: np.ndarray, sr: int, preset: str | Preset = "sovereign") -> np.
     x = _shelf(x, sr, 3800.0, p.high_shelf_db, low=False)
     x = _saturate(x, p.drive)
     x = _reverb(x, sr, p.reverb, p.reverb_decay)
-    # Final safety: never clip the speakers.
+    # Final safety: never clip the speakers, and leave real headroom. A sample at
+    # 0.99 reads as clipping on many DACs even though it is technically in range;
+    # normalising anything above 0.95 keeps the loud presets (sovereign, with its
+    # double + reverb summing near full scale) clean rather than harsh.
     peak = float(np.abs(x).max())
-    if peak > 0.99:
-        x = x / peak * 0.99
+    if peak > 0.95:
+        x = x / peak * 0.95
     return x.astype(np.float32)

@@ -101,6 +101,10 @@ OFFLINE = [
     # The commanding-AI voice is pure local DSP; it must shape audio, never break it.
     Check("voice fx", ["scripts/test_voice_fx.py"],
           "local voice DSP stays finite, never clips, and is fast enough to speak"),
+    # Voice cloning is opt-in; its BOUNDARY (never fetch a reference) and its
+    # fail-loud contract must hold whether or not the backend is installed.
+    Check("voice clone", ["scripts/test_voice_clone.py"],
+          "clone pipeline never invents a reference; missing backend fails loudly"),
     # $0-forever must hold by DEFAULT, not by discipline. Claude is available as an
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],

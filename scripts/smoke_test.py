@@ -537,6 +537,14 @@ def _load_voice(name: str) -> tuple:
         _tts_cache[name] = (render, sr)
         return _tts_cache[name]
 
+    # clone:<name> — a voice cloned from a reference YOU placed. Composes under DSP as
+    # fx:sovereign:clone:<name>. Raises with an actionable message if the backend is
+    # not set up, rather than failing silent mid-sentence.
+    if name.startswith("clone:"):
+        from nimbus import voice_clone
+
+        return voice_clone.render(name.split(":", 1)[1])
+
     if name.startswith("kokoro:"):
         from kokoro_onnx import Kokoro
 

@@ -43,3 +43,6 @@ hud/node_modules/
 
 brain/*
 !brain/README.md
+
+voices/clones/*
+!voices/clones/README.md
