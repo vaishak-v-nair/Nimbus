@@ -111,6 +111,18 @@ def train(args: argparse.Namespace) -> int:
     model = AutoModelForCausalLM.from_pretrained(
         BASE_MODEL, quantization_config=bnb, device_map="auto", torch_dtype=torch.float16)
 
+    # SFT -> DPO: if the local SFT round already ran, start from the instruction-tuned
+    # model instead of the raw base. Merge the SFT adapter in, then DPO a fresh one on
+    # top. Falls back to DPO-on-base if the SFT round has not been run yet.
+    sft_adapter = ROOT / "data" / "nimbus_dataset" / "sft_adapter"
+    if (sft_adapter / "adapter_config.json").is_file():
+        from peft import PeftModel
+
+        print(f"chaining on the SFT adapter at {sft_adapter} (SFT -> DPO)")
+        model = PeftModel.from_pretrained(model, str(sft_adapter)).merge_and_unload()
+    else:
+        print("no local SFT adapter — DPO on the base model")
+
     peft_cfg = LoraConfig(
         r=16, lora_alpha=32, lora_dropout=0.05, bias="none", task_type="CAUSAL_LM",
         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"])
