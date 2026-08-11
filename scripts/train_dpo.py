@@ -119,7 +119,8 @@ def train(args: argparse.Namespace) -> int:
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                              bnb_4bit_compute_dtype=dt, bnb_4bit_use_double_quant=True)
     model = AutoModelForCausalLM.from_pretrained(
-        BASE_MODEL, quantization_config=bnb, device_map="auto", dtype=dt)
+        BASE_MODEL, quantization_config=bnb, device_map="auto", dtype=dt,
+        attn_implementation="sdpa")
 
     # SFT -> DPO: if the local SFT round already ran, start from the instruction-tuned
     # model instead of the raw base. Merge the SFT adapter in, then DPO a fresh one on
@@ -141,7 +142,8 @@ def train(args: argparse.Namespace) -> int:
         output_dir=str(OUT), per_device_train_batch_size=1,
         gradient_accumulation_steps=16, learning_rate=5e-5, num_train_epochs=args.epochs,
         logging_steps=10, save_steps=200, beta=0.1, max_length=1024, max_prompt_length=768,
-        bf16=bf16, fp16=not bf16, gradient_checkpointing=True, report_to=[])
+        bf16=bf16, fp16=not bf16, gradient_checkpointing=True,
+        group_by_length=True, report_to=[])
 
     trainer = DPOTrainer(model=model, args=cfg, train_dataset=ds,
                          processing_class=tok, peft_config=peft_cfg)
