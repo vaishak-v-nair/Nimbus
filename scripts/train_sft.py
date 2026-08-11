@@ -104,13 +104,23 @@ def train(args: argparse.Namespace) -> int:
     cfg = SFTConfig(
         output_dir=str(OUT), per_device_train_batch_size=1,
         gradient_accumulation_steps=16, learning_rate=2e-4, num_train_epochs=args.epochs,
-        logging_steps=10, save_steps=300, max_length=args.max_len, warmup_ratio=0.03,
+        logging_steps=10, save_steps=100, max_length=args.max_len, warmup_ratio=0.03,
         lr_scheduler_type="cosine", bf16=bf16, fp16=not bf16,
         gradient_checkpointing=True, packing=False, report_to=[])
 
     trainer = SFTTrainer(model=model, args=cfg, train_dataset=ds,
                          processing_class=tok, peft_config=peft_cfg)
-    trainer.train()
+
+    # RESUME. The first overnight attempt died at step 355 of 813 when the laptop slept
+    # - three and a half hours of GPU time that must not be spent twice. Checkpoints
+    # exist for exactly this; using the newest one is free and losing them is not.
+    resume = None
+    ckpts = sorted(OUT.glob("checkpoint-*"),
+                   key=lambda p: int(p.name.split("-")[1]) if p.name.split("-")[1].isdigit() else 0)
+    if ckpts and not args.fresh:
+        resume = str(ckpts[-1])
+        print(f"RESUMING from {ckpts[-1].name} (pass --fresh to start over)")
+    trainer.train(resume_from_checkpoint=resume)
     trainer.save_model(str(OUT))
     tok.save_pretrained(str(OUT))
     print(f"\nSFT adapter saved to {OUT}. Next: scripts/train_dpo.py (DPO on top), "
@@ -124,6 +134,8 @@ def main() -> int:
     ap.add_argument("--data", default=None, help="jsonl path (default sft_unified.jsonl); "
                     "use data/nimbus_dataset/sft_subset.jsonl for the curated overnight run")
     ap.add_argument("--limit", type=int, default=None, help="train on a subset")
+    ap.add_argument("--fresh", action="store_true",
+                    help="ignore checkpoints and start over")
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--max-len", type=int, default=1024, help="drop to 768 if it OOMs")
     args = ap.parse_args()

@@ -30,8 +30,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CU_INDEX = "https://download.pytorch.org/whl/cu121"
-TORCH = "torch==2.5.1+cu121"
+CU_INDEX = "https://download.pytorch.org/whl/cu124"
+TORCH = "torch==2.6.0+cu124"
 VENV_PY = ROOT / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
 
 

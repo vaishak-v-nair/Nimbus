@@ -36,8 +36,37 @@ D = ROOT / "data" / "nimbus_dataset"
 STATUS = D / "TRAINING_STATUS.txt"
 LOGS = ROOT / "data" / "training_logs"
 PY = ROOT / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-TORCH = "torch==2.5.1+cu121"
-CU_INDEX = "https://download.pytorch.org/whl/cu121"
+TORCH = "torch==2.6.0+cu124"
+CU_INDEX = "https://download.pytorch.org/whl/cu124"
+
+
+def keep_awake() -> bool:
+    """Stop Windows sleeping mid-run. THIS IS NOT OPTIONAL - it is the reason the
+    first overnight attempt died.
+
+    The laptop slept at 22:40, three and a half hours in. The signature was
+    unmistakable in hindsight: step time went 27s -> 62s -> 152s -> 277s as the GPU
+    clocked down into suspend, then the process was killed with exit 1073807364
+    (DBG_TERMINATE_PROCESS). I had warned about sleep in prose, which is not a
+    safeguard - a machine does not read warnings.
+
+    SetThreadExecutionState tells Windows this process needs the system awake. It is
+    scoped to this process and reverts on exit, so it changes no system settings and
+    leaves nothing behind. The display may still sleep; only the SYSTEM is held.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+        ES_AWAYMODE_REQUIRED = 0x00000040
+        ok = ctypes.windll.kernel32.SetThreadExecutionState(
+            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED)
+        return bool(ok)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def say(msg: str, append: bool = True) -> None:
@@ -99,6 +128,12 @@ def main() -> int:
         say("no CUDA torch — cannot train. Aborting.")
         return 1
     say("CUDA verified.")
+
+    if keep_awake():
+        say("sleep BLOCKED for the duration of this run (the last attempt died to it).")
+    else:
+        say("WARNING: could not block sleep — set Power & battery > Screen and sleep "
+            "> 'When plugged in, put my device to sleep' to Never.")
 
     if not stage("SFT round", ["scripts/train_sft.py", "--data", str(sft_data),
                                "--max-len", "1024"], "sft.log"):
