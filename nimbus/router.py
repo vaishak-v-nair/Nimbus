@@ -294,6 +294,18 @@ class Router:
         finally:
             pool.shutdown(wait=False)
 
+    def extras(self, provider: str) -> dict[str, Any]:
+        """Per-provider request fields from caps.yaml `request_extras`.
+
+        Exists because of one measured failure (2026-12-19): Qwen3.5 on Ollama's
+        OpenAI endpoint THINKS by default - 33s and an EMPTY reply inside max_tokens,
+        so the local floor answered nothing at all. `reasoning_effort: none` took the
+        same call to 0.9s with a real answer. Provider quirks belong in config, next to
+        the provider, not as if-statements scattered through the call sites.
+        """
+        extra = self.caps["providers"].get(provider, {}).get("request_extras")
+        return dict(extra) if isinstance(extra, dict) else {}
+
     def _caps_for(self, provider: str) -> dict | None:
         caps = self.caps["providers"].get(provider, {}).get("caps")
         return caps if isinstance(caps, dict) else None
@@ -463,7 +475,7 @@ class Router:
                 r = self._bounded(
                     lambda: self._timed_client(provider).chat.completions.create(
                         model=model, messages=messages, tools=tools,
-                        max_tokens=max_tokens, **kw,
+                        max_tokens=max_tokens, **kw, **self.extras(provider),
                     ), provider)
                 ms = (time.perf_counter() - t0) * 1000
                 msg = r.choices[0].message
@@ -512,7 +524,7 @@ class Router:
                         model=model,
                         messages=([{"role": "system", "content": system}] if system else [])
                         + [{"role": "user", "content": text}],
-                        tools=tools, max_tokens=max_tokens, **kw,
+                        tools=tools, max_tokens=max_tokens, **kw, **self.extras(provider),
                     ), provider)
                 msg = r.choices[0].message
                 self.ledger.record(provider, model, task=task.value, ok=True, status=200,
@@ -556,7 +568,8 @@ class Router:
             # Now each chunk is also a chance to ask whether this is still worth
             # waiting for.
             s = client.chat.completions.create(
-                model=choice.model, messages=messages, max_tokens=max_tokens, stream=True
+                model=choice.model, messages=messages, max_tokens=max_tokens, stream=True,
+                **self.extras(choice.provider),
             )
             try:
                 for chunk in s:
@@ -588,7 +601,8 @@ class Router:
                 attempts.append(f"{choice.provider}/{choice.model}: cut at deadline")
         else:
             r = client.chat.completions.create(
-                model=choice.model, messages=messages, max_tokens=max_tokens
+                model=choice.model, messages=messages, max_tokens=max_tokens,
+                **self.extras(choice.provider),
             )
             reply = (r.choices[0].message.content or "").strip()
             first_ms = (time.perf_counter() - t0) * 1000

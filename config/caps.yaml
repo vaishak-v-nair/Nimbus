@@ -63,11 +63,16 @@ providers:
     tier: deep-free-burst                   # one-time trial credits, reserve for bursts
     pinned_model: nemotron                  # pick exact model at M2
     caps: { window: total, limit: verify-at-m2 }  # 1000-5000 one-time credits
+    # 2026-12-19: EVERY model 403 'Authorization failed' - trial credits spent or key revoked.
+    # Regenerate at build.nvidia.com to bring this provider back.
   ollama_local:
     base_url: http://localhost:11434/v1
     tier: local
-    pinned_model: qwen2.5:3b     # install Ollama at M2
+    pinned_model: qwen3.5:4b     # 2026-12-19: qwen2.5:3b was no longer installed - the floor was silently gone
     caps: none
+    # Qwen3.x thinks by default on the OpenAI endpoint: 33s and an EMPTY reply measured.
+    # This one field took it to 0.9s with a real answer. See Router.extras.
+    request_extras: { reasoning_effort: none }
 
   # Ollama's HOSTED service, which is a different thing from the local daemon above and
   # needs the key the local one does not. Added because OpenRouter's free tier now
@@ -86,4 +91,4 @@ providers:
     key_ref: env:OLLAMA_API_KEY
     tier: deep-free
     pinned_model: gemma4:31b
-    caps: free-tier-limits-unverified   # ledger will find the ceiling before I guess it
+    caps: free-tier-limits-unverified   # 2026-12-19: every model returns 402 'add usage' - effectively paid now   # ledger will find the ceiling before I guess it

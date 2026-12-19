@@ -598,6 +598,7 @@ class Agent:
                         model=model, max_tokens=4,
                         messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
                                   {"role": "user", "content": text}],
+                        **self.router.extras(provider),
                     ), provider)
                 said = "ACTION" in (r.choices[0].message.content or "").upper()
                 self._gate["model"] = said
