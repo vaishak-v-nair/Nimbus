@@ -95,6 +95,15 @@ def main() -> int:
               "should I go to sleep now", "my sleep schedule is a mess"):
         check(command(t) is None, f"routes normally: {t!r}")
 
+    print("\nIndian scripts (NIMBUS_LANG with a multilingual ear)")
+    for t, rest in (("हे निंबस, लाइट बंद करो", "लाइट बंद करो"),
+                    ("ഹേ നിംബസ് സമയം എത്ര", "സമയം എത്ര"),
+                    ("நிம்பஸ் நேரம் என்ன", "நேரம் என்ன")):
+        w = detect(t)
+        check(w.woke and w.remainder == rest, "wakes in its own script, keeps the command")
+    for t in ("नमस्ते दोस्त, कैसे हो", "ഇന്ന് മഴ പെയ്യുമോ"):
+        check(not detect(t).woke, "ordinary Hindi / Malayalam does not wake it")
+
     bad = results.count(False)
     print(f"\n{len(results) - bad}/{len(results)} wake checks hold")
     return 1 if bad else 0

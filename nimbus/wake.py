@@ -31,20 +31,28 @@ WAKE_NAME = "nimbus"
 
 # Greetings that may precede the name. "nimbus" alone also wakes it - if you say the
 # assistant's name, you are talking to the assistant.
-_GREETINGS = ("hey", "hi", "hello", "ok", "okay", "yo", "hay", "a", "hey there")
+_GREETINGS = ("hey", "hi", "hello", "ok", "okay", "yo", "hay", "a", "hey there",
+              # A multilingual ear (NIMBUS_LANG) writes the same sounds in Indian
+              # scripts: Devanagari, Malayalam, Tamil.
+              "हे", "है", "हाय", "ഹേ", "ഹായ്", "ஹே", "ஹாய்")
 
 # What Whisper actually returns for "nimbus" on real audio. Each of these was either
 # observed or is one edit away from the name; the distance check below catches the rest.
 _NEAR_MISSES = {
     "nimbus", "nimbuz", "nimbis", "nimbes", "nimbo", "nimbas", "nimbous",
     "limbus", "nymphus", "nimbush", "nimbers", "numbers", "nimbys", "nimb",
+    # "Nimbus" as large-v3-turbo writes it when it is transcribing Hindi, Malayalam or
+    # Tamil. Distance matching is meaningless across scripts, so these are listed.
+    "निंबस", "निम्बस", "निम्बस", "निमबस", "നിംബസ്", "നിമ്പസ്", "நிம்பஸ்", "நிம்பஸ",
 }
 
 # Distance 1 is too tight (misses "nimbes"); 3 is too loose ("minus", "number" would
 # pass). 2 was chosen to accept every observed mishearing and reject common words.
 MAX_NAME_DISTANCE = 2
 
-_PUNCT = re.compile(r"[^\w\s]")
+# Punctuation and symbols only. The old `[^\w\s]` also deleted Indic vowel signs and
+# viramas (Unicode Mn/Mc are not \w), turning "निंबस" into "नबस" so it could never wake.
+_PUNCT = re.compile(r"[^\w\s\u0900-\u0DFF]")
 
 
 def _distance(a: str, b: str, cap: int = 3) -> int:

@@ -36,7 +36,12 @@ PRIME_SECONDS = float(os.environ.get("SMOKE_PRIME_SECONDS", "0.4"))
 # three takes distil-small.en produced "what the airiness" where medium.en produced
 # "what the heck". It costs ~440ms more (273 -> 710ms) and the budget has it: measured
 # exchanges ran 0.58-0.81s against a 2.0s gate, so this lands ~1.0-1.25s.
-STT_MODEL = os.environ.get("SMOKE_STT_MODEL", "medium.en")
+# NIMBUS_LANG (hi, ml, ta, te, kn, bn, mr, or "auto") switches the ear to a
+# multilingual Whisper: the .en models cannot hear Indian languages at all.
+# large-v3-turbo is the multilingual model with real Indic accuracy at int8 (~1.6GB).
+STT_LANG = os.environ.get("NIMBUS_LANG", "en").lower()
+STT_MODEL = os.environ.get("SMOKE_STT_MODEL",
+                           "medium.en" if STT_LANG == "en" else "large-v3-turbo")
 STT_BEAM = int(os.environ.get("SMOKE_STT_BEAM", "5"))
 # Live mode calls transcribe() on every VAD trigger, including false ones. Printing
 # the model banner and an empty "Heard:" for each buried the actual conversation.
@@ -290,7 +295,7 @@ def transcribe(audio: np.ndarray) -> str | None:
                 # ctranslate2 fails LAZILY: the constructor succeeds without the CUDA
                 # DLLs and only dies on the first encode, so warm up inside the try or
                 # the fallback never fires and the crash lands mid-conversation.
-                list(_stt_model.transcribe(warm, language="en", beam_size=1)[0])
+                list(_stt_model.transcribe(warm, language=(None if STT_LANG == "auto" else STT_LANG), beam_size=1)[0])
                 if not QUIET:
                     console.print(f"[dim]STT {STT_MODEL} on CUDA (beam {STT_BEAM})[/dim]")
             except Exception as e:
@@ -299,7 +304,7 @@ def transcribe(audio: np.ndarray) -> str | None:
                     f"{str(e).splitlines()[0][:70]}) — STT on CPU[/yellow]"
                 )
                 _stt_model = WhisperModel(STT_MODEL, device="cpu", compute_type="int8")
-                list(_stt_model.transcribe(warm, language="en", beam_size=1)[0])
+                list(_stt_model.transcribe(warm, language=(None if STT_LANG == "auto" else STT_LANG), beam_size=1)[0])
     model = _stt_model
 
     if audio.size == 0:
@@ -322,7 +327,7 @@ def transcribe(audio: np.ndarray) -> str | None:
         # thing that takes actions on your behalf, that is the right direction to fail.
         segments, info = model.transcribe(
             audio,
-            language="en",
+            language=(None if STT_LANG == "auto" else STT_LANG),
             beam_size=STT_BEAM,
             vad_filter=True,
             condition_on_previous_text=False,
@@ -548,20 +553,38 @@ def _load_voice(name: str) -> tuple:
     if name.startswith("kokoro:"):
         from kokoro_onnx import Kokoro
 
-        voice_id = name.split(":", 1)[1] or "af_heart"
+        # kokoro:<voice>                       one stock voice
+        # kokoro:bm_george*0.6+am_michael*0.4  a BLEND - Kokoro voices are style
+        #                                      vectors, so a weighted mix is a new,
+        #                                      original timbre: Apache-2.0, offline, $0
+        # kokoro:hf_alpha@hi                   any of the above in another language
+        #                                      (Kokoro ships Hindi, among others)
+        spec = name.split(":", 1)[1] or "af_heart"
+        spec, _, lang = spec.partition("@")
+        lang = lang or "en-us"
+        parts = []
+        for term in spec.split("+"):
+            vid, _, w = term.strip().partition("*")
+            parts.append((vid.strip(), float(w) if w else 1.0))
         with stage("tts_model_load (excluded from budget)"):
             k = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
         # Validate the voice HERE, not at synthesis time. Kokoro loads happily with a
         # bad voice id and only raises when you ask it to speak - which means the
         # fallback never fires and the assistant goes mute mid-sentence instead of
         # quietly using Piper. Fail at load, where there is still a way out.
-        available = getattr(k, "voices", None) or []
-        if available and voice_id not in available:
-            raise ValueError(f"kokoro voice {voice_id!r} not available "
-                             f"(have: {', '.join(sorted(available)[:6])}…)")
+        available = list(k.get_voices()) if hasattr(k, "get_voices") else []
+        for vid, _w in parts:
+            if available and vid not in available:
+                raise ValueError(f"kokoro voice {vid!r} not available "
+                                 f"(have: {', '.join(sorted(available)[:6])}…)")
+        if len(parts) == 1:
+            voice = parts[0][0]
+        else:
+            total = sum(w for _v, w in parts)
+            voice = sum(k.get_voice_style(v) * (w / total) for v, w in parts)
 
         def render(s: str) -> np.ndarray:
-            samples, _sr = k.create(s, voice=voice_id, speed=1.0, lang="en-us")
+            samples, _sr = k.create(s, voice=voice, speed=1.0, lang=lang)
             return np.asarray(samples, dtype=np.float32)
 
         _tts_cache[name] = (render, 24000)

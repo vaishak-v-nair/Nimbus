@@ -64,9 +64,35 @@ def load_persona(name: str | None = None) -> tuple[str, str]:
     cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/personas.yaml").read_text())
     key = name or os.environ.get("NIMBUS_PERSONA") or cfg.get("default", "cloud")
     p = cfg["personas"].get(key) or cfg["personas"][cfg["default"]]
+    lang = LANGS.get(os.environ.get("NIMBUS_LANG", "en").lower())
+    voice = p.get("voice", "en_US-lessac-medium")
+    tongue = ""
+    if lang:
+        # Speak the person's language. Frontier models already do Hindi, Malayalam and
+        # Tamil well; the gap in Indian-language voice assistants was never the brain,
+        # it was ears and mouth. Mixed speech ("Hinglish") is answered in kind.
+        name, lang_voice = lang
+        tongue = (f"\n\nLANGUAGE: the person speaks {name}, often mixed with English. "
+                  f"Reply in {name} written in its own script, matching how they mix "
+                  f"in English words. Keep tool arguments in English.")
+        voice = os.environ.get("NIMBUS_VOICE") or lang_voice or voice
     return (f"{p['prompt'].strip()}\n\n{cfg.get('behaviour', '').strip()}\n\n"
-            f"{cfg['universal'].strip()}\n\n{TOOLS_BLOCK}",
-            p.get("voice", "en_US-lessac-medium"))
+            f"{cfg['universal'].strip()}\n\n{TOOLS_BLOCK}{tongue}",
+            voice)
+
+
+# NIMBUS_LANG -> (language name, local voice). A voice of None keeps the persona voice:
+# Kokoro ships Hindi; for the others the persona voice reads English words and a
+# matching Piper voice is the next step (models are ~60MB each, all local).
+LANGS = {
+    "hi": ("Hindi", "kokoro:hm_omega@hi"),
+    "ml": ("Malayalam", None),
+    "ta": ("Tamil", None),
+    "te": ("Telugu", None),
+    "kn": ("Kannada", None),
+    "bn": ("Bengali", None),
+    "mr": ("Marathi", None),
+}
 
 
 # CONVERSATION FIRST. The previous version commanded "use tools rather than guessing"

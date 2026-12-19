@@ -34,6 +34,10 @@ dependencies = [
     # webrtcvad/silero still import pkg_resources, which setuptools 81 removed - the
     # endpointing test failed on a clean venv for exactly that reason.
     "setuptools<81",
+    # The default persona voice is Kokoro, and it was not declared - a fresh venv
+    # silently fell back to Piper. MIT; the model files live in models/.
+    "kokoro-onnx>=0.4",
+    "onnxruntime>=1.20",
 ]
 
 [project.optional-dependencies]
