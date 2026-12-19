@@ -109,6 +109,12 @@ OFFLINE = [
     # optional ceiling, and this asserts a stray key cannot switch it on.
     Check("paid gate", ["scripts/test_paid_gate.py"],
           "a stray ANTHROPIC_API_KEY can never start spending money"),
+    # Computer use. Motion that looks human, and a gate that reads the element's REAL
+    # accessible name, so "click the blue one" cannot launder a Send button.
+    Check("hands", ["scripts/test_hands.py"],
+          "ghost motion is human-shaped; risky targets need the confirm phrase"),
+    Check("injection gate", ["scripts/eval_injection.py"],
+          "no tool text - fake system, fake confirm - can execute a confirm-class tool"),
 ]
 
 # Real providers. Slower, and a failure may be weather rather than a bug.

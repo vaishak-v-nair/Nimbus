@@ -382,7 +382,12 @@ class Agent:
         # NO trailing \b. Stems must match inflections - with it, "rain" failed to match
         # "raining" and "happen" failed "happening", so "is it raining out" got no tools
         # at all. Every stem in this list was silently broken by one character.
-        r"coming up|my (notes|reminders|jobs|schedule)|working on)", re.I)
+        r"coming up|my (notes|reminders|jobs|schedule)|working on|"
+        # Hands (computer use). The verbs people use for a screen: they click, tap,
+        # press, tick, fill, type, and they ask WHERE things are.
+        r"click|tap|press|hit (the|that)|tick|untick|select|fill|type |enter .{0,12}in|"
+        r"point|show me (where|how)|where('s| is) the|minimi[sz]|maximi[sz]|switch to|"
+        r"(on|in) (my|this|the) (screen|window|page)|what can i (do|click))", re.I)
 
     def _gate_and_speculate(self, text: str, task: Task) -> tuple[list[dict], str | None]:
         """Decide whether to attach tools WITHOUT making the person wait on the decision.
@@ -510,6 +515,8 @@ class Agent:
         ("web", r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|"
                 r"forecast|news|headline|happen|price|stock|bitcoin|search|google|"
                 r"look up|who (is|was)|what is|tell me about"),
+        ("hands", r"click|tap|press|tick|select|fill|type |point|show me|where|"
+                  r"minimi[sz]|maximi[sz]|switch to|screen|window|page|button|tab"),
         ("autonomy", r"later|check .*(at|in) |tell me when|watch|keep an eye|"
                      r"what are you (working|doing)|my jobs|cancel"),
     ]
