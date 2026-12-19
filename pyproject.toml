@@ -65,5 +65,11 @@ cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
 affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2",
           "transformers>=5.5.0"]
 
+# LiveKit Agents (nimbus_livekit.py): semantic end-of-turn detection and phone/browser
+# reach. Framework Apache-2.0; the turn-detector MODEL is LiveKit Model License - usable
+# only inside LiveKit Agents, which is the only place Nimbus uses it.
+#   uv pip install -e ".[livekit]"
+livekit = ["livekit-agents[silero,turn-detector]>=1.9"]
+
 [tool.uv]
 python-preference = "managed"
