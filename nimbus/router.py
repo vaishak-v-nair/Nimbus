@@ -434,7 +434,7 @@ class Router:
                                                reason=f"HTTP {status}")
                     attempts.append(f"{provider}/{model}: {status} exhausted")
                 else:
-                    attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                    attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"all candidates failed for task={task.value}: {'; '.join(attempts)}"
@@ -489,7 +489,7 @@ class Router:
                 if status in (429, 402):
                     self.ledger.mark_exhausted(provider, model, retry_after_s=_retry_after(e),
                                                reason=f"HTTP {status}")
-                attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"
@@ -537,7 +537,7 @@ class Router:
                 if status in (429, 402):
                     self.ledger.mark_exhausted(provider, model, retry_after_s=_retry_after(e),
                                                reason=f"HTTP {status}")
-                attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"

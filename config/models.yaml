@@ -76,10 +76,13 @@ routes:
     - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
     - {provider: ollama_local,     model: "qwen3:1.7b"}
 
+  # Open weights first, everywhere: gpt-oss (Apache-2.0) and Nemotron (open) lead, and
+  # Gemini - closed - is the fallback. gpt-oss-120b was also the fastest route in the
+  # 2026-12-19 census (1.27 s vs 1.83 s), and Gemini dropped out of tool-result turns.
   chat:
-    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
     - {provider: groq,             model: openai/gpt-oss-120b}
     - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
     - {provider: google_ai_studio, model: gemini-flash-lite-latest}
     - {provider: ollama_local,     model: "qwen3.5:4b"}
 
@@ -105,14 +108,15 @@ routes:
     - {provider: ollama_local,     model: "qwen3.5:4b"}
 
   summarize:
-    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
     - {provider: groq,             model: openai/gpt-oss-20b}
     - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
     - {provider: ollama_local,     model: "qwen3.5:4b"}
 
 # Every task class now has candidates on THREE independent providers plus a local floor.
 # That is standing risk R5 answered with configuration: if Groq changes its free terms
-# tomorrow, nothing stops - it fails over to NIM, then Ollama Cloud, then the local model.
+# tomorrow, nothing stops - it fails over to OpenRouter, then Gemini, then the local
+# open model (qwen3.5:4b; the 9B was tested and is slower on a 6 GB GPU for no gain).
 #
 # THE COLD-START TRAP, worth stating because it is counter-intuitive and it bit us.
 # Ollama Cloud unloads idle models exactly like the local daemon does. A first call

@@ -41,7 +41,7 @@ CASES = [
     ("open my email", {"open_app"}, "a site to open"),
     ("close the UI of Nimbus", {"cannot_do"},
      "no window-control tool exists — say so rather than adjusting the volume"),
-    ("minimise all my windows", {"cannot_do"}, "no window control"),
+    ("minimise all my windows", {"window_action"}, "the hands pack controls windows"),
     ("send an email to priya", {"cannot_do"}, "no email tool"),
     ("what's the weather in Bengaluru", {"get_weather"}, "a real tool exists"),
     ("remind me to call the bank at six", {"set_reminder"}, "a real tool exists"),
