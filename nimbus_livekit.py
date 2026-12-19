@@ -124,6 +124,9 @@ class Nimbus(Agent):
         from nimbus.agent import Agent as Brain, load_persona
 
         prompt, self.voice = load_persona()
+        from nimbus import skills_bridge
+
+        skills_bridge.load()
         self.brain = Brain(system=prompt)
         super().__init__(instructions="(Nimbus routes its own prompts)")
 

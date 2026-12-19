@@ -218,6 +218,11 @@ def main() -> int:
 
     console.print("[dim]waking up...[/dim]")
     prompt, voice = load_persona(args.persona)
+    # External MCP skills from config/skills.yaml - confirm-class unless marked safe.
+    from nimbus import skills_bridge
+    skills = skills_bridge.load()
+    if skills:
+        console.print(f"[dim]skills: {len(skills)} bridged tools[/dim]")
     agent = Agent(system=prompt)
 
     # Background work: the difference between a command line and an assistant. Runs on
