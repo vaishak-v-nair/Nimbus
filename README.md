@@ -14,12 +14,13 @@ Windows-first. Python. Nothing here needs a credit card.
 
 | | |
 |---|---|
-| **Talks** | wake word, continuous listening, barge-in, echo cancellation |
-| **Acts** | 26 tools across 5 packs — PC control, notes and reminders, web, background jobs, code |
+| **Talks** | wake word, continuous listening, barge-in, echo cancellation — in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`) |
+| **Acts** | 42 tools across 8 packs — PC control, **hands** (computer use), notes and reminders, web, media, background jobs, code — plus any MCP server you bridge in |
 | **Thinks** | multi-step tool chaining, persistent memory, task-aware model routing |
 | **Remembers** | facts, preferences, and how you have been lately — across sessions |
 | **Improves itself** | reads its own execution traces, proposes config edits, gates them on benchmarks |
-| **Refuses** | destructive actions need an exact spoken confirmation, every time |
+| **Uses your computer** | a ghost cursor you can watch: it reads the screen's accessibility tree (local, ~100 ms, pixel-exact), presses buttons without moving *your* mouse, and stops the instant you touch the mouse or press Esc |
+| **Refuses** | destructive actions need an exact spoken confirmation, every time — including Send/Delete/Pay buttons on screen and every external skill you did not mark safe |
 
 Measured, not claimed:
 
@@ -51,6 +52,30 @@ Run it always-on:
 ```powershell
 uv run nimbus_service.py --install    # start at login, restart on crash
 ```
+
+## Hands — computer use you can watch
+
+```powershell
+uv run python -m nimbus.hands.ghost     # watch the ghost cursor fly a lap
+```
+
+Say *"where's the export button?"* and the ghost points; *"click Next"* and it presses
+it; *"type hello team into the message box"* and it types (it never presses Enter).
+Nimbus reads Windows UI Automation instead of streaming screenshots to a cloud model,
+so nothing on your screen leaves the machine. `NIMBUS_HANDS_SPEED=0.5` slows it down
+to follow every step; `NIMBUS_HANDS=0` turns the pack off.
+
+## Other ways in
+
+```powershell
+uv pip install -e ".[livekit]"
+uv run nimbus_livekit.py download-files
+uv run nimbus_livekit.py console        # LiveKit turn-taking, same Nimbus brain
+uv run nimbus_livekit.py dev            # join a LiveKit room: phone / browser
+```
+
+External skills: copy `config/skills.example.yaml` to `config/skills.yaml` and list MCP
+servers. Their tools are confirm-class unless you mark them safe.
 
 ## Verify it
 
@@ -112,18 +137,25 @@ config/           models.yaml · caps.yaml · personas.yaml
 
 Stated plainly, because a README that only lists strengths is an advertisement.
 
-- **GATE-M1 has never run.** Fifty real spoken exchanges, measuring end-of-speech to
-  first-audio. Every quality number above comes from a text corpus. The voice path works
-  but has never been measured at scale with a human.
-- **Vocal affect is unvalidated for sensitivity.** The plumbing, the confidence floor,
-  the degradation and the prompt safety are all tested. Whether it reliably distinguishes
-  a tired voice from an upset one is not.
-- **Vitals and health** are designed (`P9`) and not built. Health Connect needs an
-  Android side.
-- **Spec search runs, but has never accepted an edit.** Teacher and gate and applier all
-  work in isolation; the loop has not yet been run end to end on a real regression.
-- **Windows only** in practice. Nothing is deliberately Windows-bound except the startup
-  registration, but nothing else has been tested elsewhere.
+- **GATE-M1 latency has not passed, and the last run did not measure what it meant to.**
+  50 exchanges were recorded (Aug 2026): p50 3.05 s against a 2.0 s gate, echo half
+  PASS. But 0 of 50 transcripts matched the prompt — the microphone was hearing the
+  room, not the person reading the script. It needs re-running in a quiet room on the
+  re-censused routes: `uv run scripts/gate_m1.py --reset`, then `uv run scripts/gate_m1.py`.
+- **Free tiers decay.** By Dec 2026 Groq had retired Llama 3.x, Ollama Cloud had gone
+  paid and the NIM key 403'd on everything; the route table had quietly shrunk to two
+  working hosted models. `uv run scripts/route_census.py` re-checks every route with a
+  real tool call — run it monthly.
+- **The fine-tuned local model is not deployed.** SFT made it invent facts and the last
+  overnight run crashed on the 6 GB GPU. The local floor is stock `qwen3.5:4b` /
+  `qwen3:1.7b`, which pass the tool-call probe. See `docs/TRAINING.md`.
+- **Hands are Windows-only and structure-first.** Apps that draw their own UI (games,
+  some canvases) expose no accessibility tree; there is no vision fallback yet.
+- **Indian languages:** Hindi has a local voice (Kokoro); Malayalam, Tamil and the
+  others are heard and answered in their own script, but spoken with the persona voice
+  until a matching local voice is added.
+- **Vocal affect is unvalidated for sensitivity.** Plumbing tested; accuracy is not.
+- **Vitals and health** are designed (`P9`) and not built.
 
 ## Licence
 

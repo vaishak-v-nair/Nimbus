@@ -1,3 +1,13 @@
+> **Status, 2026-12-19: training is paused, deliberately.** The SFT round made the model
+> invent facts (the hallucination canary caught it), and the Aug 11 overnight run died
+> at step 10/312 with `CUBLAS_STATUS_EXECUTION_FAILED` - bf16 GEMMs on a 6 GB card that
+> other apps were already using 4.8 GB of. The local floor is now stock open models
+> that pass a real tool-call probe (`scripts/route_census.py`): `qwen3:1.7b` for
+> commands and the gate judge, `qwen3.5:4b` for chat and reasoning, both with thinking
+> off (`reasoning_effort: none`). Resume only with a NARROW dataset - tool calls and
+> grounded refusals, not 235k rows of general chat - on Kaggle rather than the laptop,
+> and only ship what beats the stock model on the canary.
+
 # Training Nimbus's local model (DPO)
 
 The 12,242 preference pairs in `data/nimbus_dataset/dpo.jsonl` teach the local model
