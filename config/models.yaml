@@ -79,8 +79,12 @@ routes:
   # Open weights first, everywhere: gpt-oss (Apache-2.0) and Nemotron (open) lead, and
   # Gemini - closed - is the fallback. gpt-oss-120b was also the fastest route in the
   # 2026-12-19 census (1.27 s vs 1.83 s), and Gemini dropped out of tool-result turns.
+  # gpt-oss-20b sits second because Groq's free limit is 8,000 tokens a MINUTE, counted
+  # per model, and one action request is ~4,600. Two commands in a minute exhaust 120b;
+  # 20b has its own allowance.
   chat:
     - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: groq,             model: openai/gpt-oss-20b}
     - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
     - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
     - {provider: google_ai_studio, model: gemini-flash-lite-latest}
@@ -133,6 +137,10 @@ routes:
 # INACTIVITY timeouts - "is this connection stuck?". httpx applies these per socket
 # read, so they catch a dead provider and nothing else. A stream that keeps dribbling
 # never trips them, which is how a fast-tier turn reached 33.4s under fast: 8.
+# A tool-calling request unanswered after this long gets company: the next provider
+# starts alongside it and the first answer wins. Healthy Groq calls take ~0.9s.
+failover_after_s: 2.5
+
 timeouts_s:
   fast:  8
   deep:  12

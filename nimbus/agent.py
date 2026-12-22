@@ -398,6 +398,10 @@ class Agent:
         r"don'?t (let me )?forget|set (something|a|an)|"
         r"delete|remove|search|look up|google|find|locate|dig up|hunt|where (is|did)|"
         r"check|watch for|tell me when|later|"
+        # Things it cannot do yet. They still need the tools, because the honest answer
+        # (cannot_do) IS a tool: without it the chat model asked for Priya's address, as
+        # if it could send the email. Not bare "email" - "I got an email" is just talk.
+        r"send (a|an|the|my|this|that|it|him|her|them|some)\b|reply to|"
         r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|forecast|"
         r"news|headline|happen(ed|ing)|price|stock|bitcoin|"
         # Video, added with the media pack. "cut" and "clip" are the two words people
@@ -573,7 +577,8 @@ class Agent:
         "Answer with exactly one word: ACTION or TALK.\n"
         "ACTION: open an app, play or pause music, change volume, take a screenshot, "
         "find a file, set a reminder, save or read a note, check the weather or time or "
-        "news.\n"
+        "news. Any request to get something done counts, even if the assistant may not "
+        "be able to do it: email someone, book a table, order food.\n"
         "TALK: questions you can answer from knowledge, opinions, feelings, criticism, "
         "small talk, corrections, or anything about the assistant itself."
     )
@@ -628,12 +633,18 @@ class Agent:
                 # the tail lives.
                 r = self.router._bounded(
                     lambda: self.router._timed_client(provider).chat.completions.create(
-                        model=model, max_tokens=4,
+                        # Room to THINK, not to talk. At 4, gpt-oss spent all four on
+                        # reasoning and returned "" - every time - and "" read as TALK.
+                        # The verdict itself takes 15-42 tokens and 0.4s (2026-12-22).
+                        model=model, max_tokens=100,
                         messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
                                   {"role": "user", "content": text}],
                         **self.router.extras(provider),
                     ), provider)
-                said = "ACTION" in (r.choices[0].message.content or "").upper()
+                verdict = (r.choices[0].message.content or "").upper()
+                if "ACTION" not in verdict and "TALK" not in verdict:
+                    raise ValueError(f"no verdict in {verdict[:40]!r}")
+                said = "ACTION" in verdict
                 self._gate["model"] = said
                 return said
             except Exception as e:  # noqa: BLE001
@@ -706,6 +717,29 @@ class Agent:
         except NoProviderAvailable:
             pass
         return "Sorry, say that again?"
+
+    def _report_without_model(self) -> str | None:
+        """What this turn already did, said from the tools' own results.
+
+        For when the action ran and then every provider failed on the closing sentence.
+        "Try me again" is false there, and harmful: they repeat it, and it happens twice.
+        Returns None when nothing ran, so the caller's apology still stands.
+        """
+        ran = [d for d in self._checks_this_turn
+               if d.ran_ok and d.check.verdict is not Verdict.FAILED]
+        if not ran:
+            return None
+        parts = []
+        for d in ran:
+            said = d.result.get("say") if isinstance(d.result, dict) else d.result
+            if isinstance(said, str) and 0 < len(said.strip()) <= 160 and "{" not in said:
+                said = said.strip()
+                parts.append(said[0].upper() + said[1:].rstrip(".") + ".")
+        if len(parts) == len(ran):
+            return " ".join(parts)
+        if all(d.trustworthy for d in ran):
+            return "That's done."
+        return "That ran, but I couldn't put the result into words. Ask me about it."
 
     def _wrap_up(self, scratch: list[dict]) -> str:
         """Force a spoken answer with NO tools attached.
@@ -898,7 +932,9 @@ class Agent:
                 # forty seconds of provider names read to a person standing in a room.
                 # Machinery is for traces; a voice gets a sentence.
                 log.error("no provider available mid-turn: %s", e)
-                said = "I'm having trouble reaching my brain right now. Try me again in a moment."
+                said = (self._report_without_model() or
+                        "I'm having trouble reaching my brain right now. "
+                        "Try me again in a moment.")
                 break
 
             if not calls:

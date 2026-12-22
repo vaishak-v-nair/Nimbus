@@ -50,7 +50,9 @@ def get_time() -> str:
                  "something, or go to a site: 'play a song on YouTube' -> "
                  "open_app('youtube.com'), 'put on Spotify' -> open_app('spotify'), "
                  "'open my email' -> open_app('gmail.com'). Use this rather than "
-                 "searching whenever the person wants something OPENED or PLAYED."),
+                 "searching whenever the person wants something OPENED or PLAYED. "
+                 "If they did not say which song or video, do not ask and do not "
+                 "invent one: open the site or app and let them pick."),
     parameters={
         "type": "object",
         "properties": {"name": {"type": "string", "description": "app or site to open"}},
