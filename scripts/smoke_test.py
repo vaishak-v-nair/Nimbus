@@ -504,6 +504,25 @@ def ask_llm(text: str) -> str | None:
 
 
 _tts_cache: dict[str, tuple] = {}
+SPEECH_CACHE_LINES = 128
+
+
+def _remember(render):
+    """Reuse audio for lines already spoken. Memory only: replies are personal, so the
+    audio is never written to disk. Rendering is serialised because the phonemizer
+    (espeak) keeps global state and is not safe to call from two threads at once.
+    """
+    import threading
+    from functools import lru_cache
+
+    lock = threading.Lock()
+    cached = lru_cache(maxsize=SPEECH_CACHE_LINES)(render)
+
+    def speak_line(s: str) -> np.ndarray:
+        with lock:
+            return cached(s).copy()
+
+    return speak_line
 
 
 def _load_voice(name: str) -> tuple:
@@ -559,7 +578,7 @@ def _load_voice(name: str) -> tuple:
         #                                      original timbre: Apache-2.0, offline, $0
         # kokoro:hf_alpha@hi                   any of the above in another language
         #                                      (Kokoro ships Hindi, among others)
-        spec = name.split(":", 1)[1] or "af_heart"
+        spec = name.split(":", 1)[1] or "bm_george"
         spec, _, lang = spec.partition("@")
         lang = lang or "en-us"
         parts = []
@@ -587,7 +606,7 @@ def _load_voice(name: str) -> tuple:
             samples, _sr = k.create(s, voice=voice, speed=1.0, lang=lang)
             return np.asarray(samples, dtype=np.float32)
 
-        _tts_cache[name] = (render, 24000)
+        _tts_cache[name] = (_remember(render), 24000)
         return _tts_cache[name]
 
     from piper import PiperVoice
@@ -646,7 +665,7 @@ def _split_first_clause(sentences: list[str]) -> list[str]:
 
 
 def speak(text: str) -> None:
-    name = os.environ.get("SMOKE_TTS_VOICE", "kokoro:af_heart")
+    name = os.environ.get("SMOKE_TTS_VOICE", "kokoro:bm_george")
     try:
         render, sr = _load_voice(name)
     except Exception as e:  # noqa: BLE001

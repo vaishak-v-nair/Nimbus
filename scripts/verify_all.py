@@ -115,6 +115,8 @@ OFFLINE = [
           "ghost motion is human-shaped; risky targets need the confirm phrase"),
     Check("injection gate", ["scripts/eval_injection.py"],
           "no tool text - fake system, fake confirm - can execute a confirm-class tool"),
+    Check("default voice", ["scripts/test_voice_default.py"],
+          "George speaks with the network cut, and repeated lines are instant"),
     Check("skills bridge", ["scripts/test_skills_bridge.py"],
           "MCP skills arrive confirm-class unless you mark them safe; output is fenced"),
 ]

@@ -144,12 +144,29 @@ class Mouth:
     and only one of them got fixed.
     """
 
-    def __init__(self, ear: Ear, voice: str = "kokoro:af_heart") -> None:
+    # Exactly the units say() renders: one entry per sentence.
+    STOCK = ("Yes?", "I'm here.", "Going quiet.", "Say hey Nimbus when you need me.",
+             "Goodbye.")
+
+    def __init__(self, ear: Ear, voice: str = "kokoro:bm_george") -> None:
         import smoke_test as st
 
         self.render, self.sr = st._load_voice(voice)
         self.name = voice
         self.ear = ear
+
+    def warm(self) -> None:
+        """Render the stock phrases in the background, so "Yes?" is instant."""
+        import threading
+
+        def run() -> None:
+            for s in self.STOCK:
+                try:
+                    self.render(s)
+                except Exception:  # noqa: BLE001 - warming is never worth a crash
+                    return
+
+        threading.Thread(target=run, daemon=True, name="voice-warm").start()
 
     def say(self, text: str) -> None:
         import re
@@ -265,6 +282,7 @@ def main() -> int:
 
     console.print(f"[bold green]nimbus:[/bold green] {hello}")
     mouth.say(hello)
+    mouth.warm()
     # The greeting counts as having just spoken, so the first reply needs no wake word.
     last_spoke_at = time.time()
     # Spoken lifecycle: "go to sleep" parks it, "wake up" / "hey Nimbus" revives it.

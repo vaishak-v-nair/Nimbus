@@ -65,7 +65,7 @@ def load_persona(name: str | None = None) -> tuple[str, str]:
     key = name or os.environ.get("NIMBUS_PERSONA") or cfg.get("default", "cloud")
     p = cfg["personas"].get(key) or cfg["personas"][cfg["default"]]
     lang = LANGS.get(os.environ.get("NIMBUS_LANG", "en").lower())
-    voice = p.get("voice", "en_US-lessac-medium")
+    voice = os.environ.get("NIMBUS_VOICE") or p.get("voice", "kokoro:bm_george")
     tongue = ""
     if lang:
         # Speak the person's language. Frontier models already do Hindi, Malayalam and

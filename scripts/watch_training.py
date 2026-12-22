@@ -44,7 +44,7 @@ def speak(text: str) -> None:
         import sounddevice as sd
         from smoke_test import _load_voice
 
-        render, sr = _load_voice("fx:butler:kokoro:bm_george")
+        render, sr = _load_voice("kokoro:bm_george")
         audio = render(text)
         sd.play(audio, sr)
         sd.wait()
