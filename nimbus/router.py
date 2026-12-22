@@ -18,9 +18,11 @@ Groq, NVIDIA NIM, OpenRouter, Mistral and local Ollama alike.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -79,6 +81,20 @@ class Answer:
     total_ms: float
     attempts: list[str]
     cut_short: bool = False   # the deadline fired; this is a partial answer
+
+
+def _spoke_instead(e: Exception) -> str | None:
+    """What the model said when it was told to call a tool and talked instead.
+
+    Groq reports that as an HTTP 400 with the words tucked inside. Plain speech only:
+    the same field also carries malformed tool calls, which must never be read aloud.
+    """
+    body = getattr(e, "body", None)
+    body = body.get("error", body) if isinstance(body, dict) else None
+    if not isinstance(body, dict) or body.get("code") != "tool_use_failed":
+        return None
+    said = str(body.get("failed_generation") or "").strip()
+    return said if said and not any(c in said for c in "{}<>[]") else None
 
 
 class Router:
@@ -268,6 +284,22 @@ class Router:
             return self._client(provider)
         return self._client(provider).with_options(timeout=dl.slice_for(want))
 
+    # Google refuses (400) a history holding a function call it did not sign, so a turn
+    # that began on Groq could never finish on Gemini: the fallback was dead exactly
+    # when it was needed. This is Google's documented placeholder for calls that came
+    # from another model. Only Google gets it; it means nothing to anyone else.
+    _GOOGLE_UNSIGNED = {"google": {"thought_signature": "skip_thought_signature_validator"}}
+
+    @classmethod
+    def _messages_for(cls, provider: str, messages: list[dict]) -> list[dict]:
+        """The same conversation, in the shape this provider accepts. Never mutates."""
+        if provider != "google_ai_studio":
+            return messages
+        return [
+            {**m, "tool_calls": [{"extra_content": cls._GOOGLE_UNSIGNED, **c}
+                                 for c in m["tool_calls"]]} if m.get("tool_calls") else m
+            for m in messages]
+
     def _bounded(self, fn, provider: str):
         """Run one blocking SDK call under a WALL clock, not a read clock.
 
@@ -279,7 +311,6 @@ class Router:
         waiting for. The thread itself dies with its connection - what matters is
         that the PERSON is no longer attached to it.
         """
-        from concurrent.futures import ThreadPoolExecutor
         from concurrent.futures import TimeoutError as FutTimeout
 
         dl = current_deadline()
@@ -457,40 +488,92 @@ class Router:
         if comp.saved > 0:
             self.tokens_saved += comp.saved
 
-        for choice in self.eligible(task, attempts):
-            provider, model = choice.provider, choice.model
-            if not self._budget_allows(attempts, provider, model):
-                break
-            try:
-                t0 = time.perf_counter()
-                kw: dict[str, Any] = {}
-                # Tools are only ever attached now when the gate has decided this is an
-                # action, and that gate measures ZERO false positives on the 100-utterance
-                # corpus. So requiring a call is safe, and it fixes the opposite failure:
-                # with tools merely offered, the model declined 23 times out of 40 - "hit
-                # pause", "fire up spotify", "what's the time" all went unanswered.
-                # Precision earned by the gate is spent here on recall.
-                if force_tool or self.tier_of(provider) == "local":
-                    kw["tool_choice"] = "required"
-                r = self._bounded(
-                    lambda: self._timed_client(provider).chat.completions.create(
-                        model=model, messages=messages, tools=tools,
-                        max_tokens=max_tokens, **kw, **self.extras(provider),
-                    ), provider)
-                ms = (time.perf_counter() - t0) * 1000
-                msg = r.choices[0].message
-                self.ledger.record(provider, model, task=task.value, ok=True,
-                                   status=200, latency_ms=ms)
-                return (msg.tool_calls or [], (msg.content or "").strip(), choice, ms)
-            except Exception as e:  # noqa: BLE001
-                last_error = e
-                status = getattr(getattr(e, "response", None), "status_code", None)
-                self.ledger.record(provider, model, task=task.value, ok=False, status=status)
-                if status in (429, 402):
-                    self.ledger.mark_exhausted(provider, model, retry_after_s=_retry_after(e),
-                                               reason=f"HTTP {status}")
-                attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
+        # Tools are only ever attached now when the gate has decided this is an action,
+        # and that gate measures ZERO false positives on the 100-utterance corpus. So
+        # requiring a call is safe, and it fixes the opposite failure: with tools merely
+        # offered, the model declined 23 times out of 40 - "hit pause", "fire up
+        # spotify", "what's the time" all went unanswered. Precision earned by the gate
+        # is spent here on recall.
+        def call(choice: Choice):
+            kw: dict[str, Any] = {}
+            if force_tool or self.tier_of(choice.provider) == "local":
+                kw["tool_choice"] = "required"
+            return self._timed_client(choice.provider).chat.completions.create(
+                model=choice.model, messages=self._messages_for(choice.provider, messages),
+                tools=tools, max_tokens=max_tokens, **kw, **self.extras(choice.provider))
 
+        # A slow provider is not cancelled, it is JOINED: past failover_after_s the next
+        # one starts alongside it and the first answer wins. Trying them strictly in
+        # turn let one 8.5s stall eat a 12s budget (measured 2026-12-22); cutting each
+        # off early instead threw away answers that were a second from arriving.
+        # Racing is safe because a model call only PROPOSES a tool - the executor runs
+        # the winner's, once. Without a deadline nobody is waiting, so it stays serial.
+        dl = current_deadline()
+        hedge_s = float(self.models.get("failover_after_s", 2.5)) if dl else None
+        queue = list(self.eligible(task, attempts))
+        running: dict[Any, tuple[Choice, float]] = {}
+        spoken: tuple[str, Choice, float] | None = None
+        pool = ThreadPoolExecutor(max_workers=max(1, len(queue)))
+        try:
+            launch = True
+            while True:
+                if launch and queue:
+                    choice = queue[0]
+                    if self._budget_allows(attempts, choice.provider, choice.model):
+                        queue.pop(0)
+                        fut = pool.submit(contextvars.copy_context().run, self._bounded,
+                                          lambda c=choice: call(c), choice.provider)
+                        running[fut] = (choice, time.perf_counter())
+                    else:
+                        queue.clear()
+                if not running:
+                    break
+                limit = hedge_s if queue else None
+                if dl is not None:
+                    left = max(0.0, dl.remaining_s())
+                    limit = left if limit is None else min(limit, left)
+                done, _ = wait(running, timeout=limit, return_when=FIRST_COMPLETED)
+                if not done and not queue:
+                    attempts += [f"{c.provider}/{c.model}: out of time"
+                                 for c, _t in running.values()]
+                    break
+                launch = True       # one finished badly, or all are slow: bring in another
+                for fut in done:
+                    choice, t0 = running.pop(fut)
+                    provider, model = choice.provider, choice.model
+                    ms = (time.perf_counter() - t0) * 1000
+                    try:
+                        msg = fut.result().choices[0].message
+                    except Exception as e:  # noqa: BLE001
+                        last_error = e
+                        status = getattr(getattr(e, "response", None), "status_code", None)
+                        self.ledger.record(provider, model, task=task.value, ok=False,
+                                           status=status)
+                        if status in (429, 402):
+                            self.ledger.mark_exhausted(provider, model,
+                                                       retry_after_s=_retry_after(e),
+                                                       reason=f"HTTP {status}")
+                        said = _spoke_instead(e)
+                        if said and spoken is None:
+                            spoken = (said, choice, ms)
+                        attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                        log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
+                        continue
+                    self.ledger.record(provider, model, task=task.value, ok=True,
+                                       status=200, latency_ms=ms)
+                    text = (msg.content or "").strip()
+                    if not msg.tool_calls and not text:
+                        # Spent its tokens thinking and said nothing. Not an answer.
+                        attempts.append(f"{provider}/{model}: empty reply")
+                        continue
+                    return (msg.tool_calls or [], text, choice, ms)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        if spoken is not None:
+            # Nobody called a tool, but one of them had something to say ("which song?").
+            # That is a better answer than an apology.
+            return ([], *spoken)
         raise NoProviderAvailable(
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"
         ) from last_error

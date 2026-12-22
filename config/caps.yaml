@@ -34,6 +34,9 @@ providers:
     tier: fast-free
     pinned_model: llama-3.3-70b-versatile  # re-verify tool-call support at M2
     caps: verify-at-m2                      # per-model RPM/RPD from console.groq.com/docs
+    # gpt-oss reasons before it answers. Low took the same tool calls from ~2.7s to 0.9s
+    # (2026-12-22) and spends fewer of the 8,000 tokens a minute the free tier allows.
+    request_extras: { reasoning_effort: low }
   # The key sat in .env from day one while the provider served nothing: the base_url
   # pointed at the native API root, and every OpenAI-style call 404'd. Google's
   # OpenAI-compatible surface lives under /v1beta/openai - with that path, the same
