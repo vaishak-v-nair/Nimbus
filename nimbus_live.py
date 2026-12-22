@@ -37,6 +37,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 console = Console()
 
+from nimbus.tasks import classify  # noqa: E402
+from nimbus.traces import failover_depth  # noqa: E402
+from nimbus.wake import command as wake_command  # noqa: E402
+from nimbus.wake import detect as wake_detect  # noqa: E402
+
 SR = 16_000
 FRAME_MS = 30                      # webrtcvad accepts 10, 20 or 30ms frames
 FRAME = SR * FRAME_MS // 1000
@@ -130,14 +135,38 @@ class Ear:
 
 
 class Mouth:
-    """Piper, streamed sentence by sentence, with the mic deaf throughout."""
+    """The voice, streamed sentence by sentence, with the mic deaf throughout.
 
-    def __init__(self, ear: Ear, voice: str = "en_US-lessac-medium") -> None:
-        from piper import PiperVoice
+    Loading is delegated to smoke_test._load_voice rather than duplicated here. This
+    class used to construct PiperVoice directly, which meant switching the persona to
+    a Kokoro voice would have had it look for "models/kokoro:af_heart.onnx" and fail —
+    the same shape as the endpointing bug, where two copies of one job drifted apart
+    and only one of them got fixed.
+    """
 
-        self.voice = PiperVoice.load(str(ROOT / "models" / f"{voice}.onnx"))
-        self.sr = self.voice.config.sample_rate
+    # Exactly the units say() renders: one entry per sentence.
+    STOCK = ("Yes?", "I'm here.", "Going quiet.", "Say hey Nimbus when you need me.",
+             "Goodbye.")
+
+    def __init__(self, ear: Ear, voice: str = "kokoro:bm_george") -> None:
+        import smoke_test as st
+
+        self.render, self.sr = st._load_voice(voice)
+        self.name = voice
         self.ear = ear
+
+    def warm(self) -> None:
+        """Render the stock phrases in the background, so "Yes?" is instant."""
+        import threading
+
+        def run() -> None:
+            for s in self.STOCK:
+                try:
+                    self.render(s)
+                except Exception:  # noqa: BLE001 - warming is never worth a crash
+                    return
+
+        threading.Thread(target=run, daemon=True, name="voice-warm").start()
 
     def say(self, text: str) -> None:
         import re
@@ -146,13 +175,24 @@ class Mouth:
 
         text = st.for_speech(text)
         sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
+        # Speak the first CLAUSE first, same as the gate path. This was added to
+        # smoke_test.speak() and NOT here, which is the drift this class exists to
+        # prevent - the live loop was paying full-sentence latency to first audio
+        # while the gate measured the faster clause path. One helper, both callers.
+        sentences = st._split_first_clause(sentences)
         self.ear.mute(True)
         try:
-            for s in sentences:
-                pcm = b"".join(c.audio_int16_bytes for c in self.voice.synthesize(s))
-                audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
-                sd.play(audio, self.sr)
+            # Synthesise the FIRST sentence, start it playing, then synthesise the rest
+            # while it plays. Time-to-first-audio must not grow with the length of the
+            # answer — which matters far more with Kokoro at ~1.5s a sentence than it
+            # did with Piper at 160ms.
+            first = self.render(sentences[0])
+            sd.play(first, self.sr)
+            for s in sentences[1:]:
+                chunk = self.render(s)      # rendered while the previous one plays
                 sd.wait()
+                sd.play(chunk, self.sr)
+            sd.wait()
         finally:
             time.sleep(0.25)          # let the room settle before trusting the mic again
             self.ear.mute(False)
@@ -165,10 +205,28 @@ def main() -> int:
                     help="press Enter before each turn instead of listening continuously")
     ap.add_argument("--aggressiveness", type=int, default=2,
                     help="VAD strictness 0-3; raise it in a noisy room")
+    ap.add_argument("--always-on", action="store_true",
+                    help="answer everything, no wake word (the old behaviour)")
+    ap.add_argument("--follow-up-s", type=float, default=25.0,
+                    help="seconds after a reply during which no wake word is needed")
+    ap.add_argument("--hud", action="store_true",
+                    help="serve live state on 127.0.0.1 for the HUD window")
     args = ap.parse_args()
 
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
+
+    # ONE Nimbus per machine. Started from the tray and again from a terminal, two
+    # processes fight over the microphone and write to the same SQLite files; on
+    # Windows the loser usually just goes deaf, silently.
+    from nimbus.resilience import AlreadyRunning, SingleInstance, due_reminders_on_boot
+
+    lock = SingleInstance()
+    try:
+        lock.acquire()
+    except AlreadyRunning as e:
+        console.print(f"[yellow]{e}[/yellow]")
+        return 1
 
     import smoke_test as st
     st.QUIET = True          # silence per-utterance STT logging
@@ -177,6 +235,11 @@ def main() -> int:
 
     console.print("[dim]waking up...[/dim]")
     prompt, voice = load_persona(args.persona)
+    # External MCP skills from config/skills.yaml - confirm-class unless marked safe.
+    from nimbus import skills_bridge
+    skills = skills_bridge.load()
+    if skills:
+        console.print(f"[dim]skills: {len(skills)} bridged tools[/dim]")
     agent = Agent(system=prompt)
 
     # Background work: the difference between a command line and an assistant. Runs on
@@ -196,9 +259,39 @@ def main() -> int:
     console.print(f"\n[bold]Nimbus[/bold] is listening. "
                   f"[dim]persona={args.persona or 'default'} · Ctrl-C to stop[/dim]\n")
 
+    # The HUD reads this over localhost rather than sharing the process, so the window
+    # can crash without taking the assistant down and the assistant can run headless.
+    from nimbus.hud_server import hud
+
+    if args.hud:
+        port = hud.start()
+        console.print(f"[dim]HUD serving on 127.0.0.1:{port} — run the window with "
+                      f"`cd hud && npm run tauri dev`[/dim]")
+
     hello = agent.greeting() or "I'm here."
+
+    # Reminders that came due while Nimbus was not running. Late is not the same as
+    # missed: a reminder silently dropped because the process restarted at 5:59 is
+    # worse than never accepting it, because the person stopped keeping it in their
+    # own head on the strength of a promise.
+    missed = due_reminders_on_boot()
+    if missed:
+        ago = lambda w: max(1, int((time.time() - w) // 60))  # noqa: E731
+        overdue = "; ".join(f"{t}, {ago(w)} minutes ago" for _i, t, w in missed[:3])
+        hello = f"{hello} While I was away: {overdue}."
+
     console.print(f"[bold green]nimbus:[/bold green] {hello}")
     mouth.say(hello)
+    mouth.warm()
+    # The greeting counts as having just spoken, so the first reply needs no wake word.
+    last_spoke_at = time.time()
+    # Spoken lifecycle: "go to sleep" parks it, "wake up" / "hey Nimbus" revives it.
+    # Distinct from the follow-up window - sleep is chosen, not timed out.
+    asleep = False
+    if not args.always_on:
+        console.print(f"[dim]Say \"Hey Nimbus\" to get its attention, \"go to sleep\" "
+                      f"to park it. It stays awake for {args.follow_up_s:.0f}s "
+                      f"after replying.[/dim]")
 
     try:
         while True:
@@ -212,17 +305,100 @@ def main() -> int:
                 console.print(f"[bold green]nimbus:[/bold green] {ann.text}  [dim](background)[/dim]")
                 mouth.say(ann.text)
 
+            hud.set(status="idle", awake=(time.time() - last_spoke_at) < args.follow_up_s)
             audio = ear.listen()
             if audio is None or len(audio) < SR // 3:
                 continue
 
+            hud.set(status="listening")
             t0 = time.perf_counter()
             heard = st.transcribe(audio)
-            if not heard or len(heard.split()) < 2:
+            if not heard:
+                continue
+
+            # SPOKEN LIFECYCLE, before anything else - including the wake logic and
+            # the always-on flag. "Go to sleep" is an instruction about attention
+            # itself, and it must work by CODE, on the day everything else is broken.
+            # Asked live, the model answered "I can't do that" - true, and absurd:
+            # the process holding the microphone had no verb for its own attention.
+            cmd = wake_command(heard)
+            if cmd == "sleep":
+                if not asleep:
+                    asleep = True
+                    last_spoke_at = 0.0
+                    console.print("[bold]you:[/bold]    (sleep)")
+                    hud.set(status="idle", awake=False)
+                    mouth.say("Going quiet. Say hey Nimbus when you need me.")
+                continue
+            if cmd == "wake":
+                asleep = False
+                console.print("[bold]you:[/bold]    (wake)")
+                mouth.say("I'm here.")
+                last_spoke_at = time.time()
+                continue
+            if asleep:
+                w = wake_detect(heard)
+                if not w.woke:
+                    console.print(f"[dim]  (asleep: {heard[:48]})[/dim]")
+                    continue
+                asleep = False
+                heard = w.remainder
+                if not heard:
+                    mouth.say("Yes?")
+                    last_spoke_at = time.time()
+                    continue
+
+            # THE WAKE WORD. Until now Nimbus answered every sentence spoken near it,
+            # which is not an assistant, it is an eavesdropper - and the product is
+            # named for a phrase that did nothing.
+            #
+            # Once awake it STAYS awake for a while, because "Hey Nimbus" before every
+            # sentence is not how anyone talks. The follow-up window is the difference
+            # between addressing someone and operating a device.
+            if not args.always_on:
+                awake = (time.time() - last_spoke_at) < args.follow_up_s
+                w = wake_detect(heard)
+                if w.woke:
+                    heard = w.remainder
+                    if not heard:
+                        # Name alone: acknowledge and listen, do not route it anywhere.
+                        console.print("[bold]you:[/bold]    (wake)")
+                        mouth.say("Yes?")
+                        last_spoke_at = time.time()
+                        continue
+                elif not awake:
+                    console.print(f"[dim]  (not addressed: {heard[:48]})[/dim]")
+                    continue
+
+            if len(heard.split()) < 2 and heard.lower() not in ("yes", "no", "stop",
+                                                               "confirm", "cancel"):
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
 
+            # What this thought will draw on, so the window's thought-lightning strikes
+            # the memories and notes actually feeding the answer rather than a random
+            # storm. A cheap FTS recall preview — the agent recalls the same rows a
+            # moment later — and it degrades to the UI's token-match fallback if empty.
+            consulting: dict = {}
+            try:
+                if agent.memory:
+                    consulting["memory"] = [m.id for m in agent.memory.recall(heard, limit=4)]
+            except Exception:  # noqa: BLE001
+                pass
+            hud.set(status="thinking", heard=heard, said="", tools=[],
+                    latency_ms=0.0, awake=True, consulting=consulting)
             result = agent.turn(heard)
+            last_spoke_at = time.time()
+            hud.set(status="speaking", said=result.text or "",
+                    tools=[s.tool for s in result.steps],
+                    latency_ms=result.first_token_ms,
+                    provider=result.choice.provider if result.choice else "",
+                    model=result.choice.model if result.choice else "",
+                    failover_depth=(failover_depth(agent.router.models,
+                                                   classify(heard).value,
+                                                   result.choice.provider,
+                                                   result.choice.model)
+                                    if result.choice else None))
             took = time.perf_counter() - t0
             console.print(f"[bold green]nimbus:[/bold green] {result.text}"
                           f"   [dim]{took:.2f}s"
@@ -237,6 +413,7 @@ def main() -> int:
     finally:
         scheduler.stop()
         ear.stop()
+        lock.release()
     return 0
 
 

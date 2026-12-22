@@ -36,7 +36,12 @@ PRIME_SECONDS = float(os.environ.get("SMOKE_PRIME_SECONDS", "0.4"))
 # three takes distil-small.en produced "what the airiness" where medium.en produced
 # "what the heck". It costs ~440ms more (273 -> 710ms) and the budget has it: measured
 # exchanges ran 0.58-0.81s against a 2.0s gate, so this lands ~1.0-1.25s.
-STT_MODEL = os.environ.get("SMOKE_STT_MODEL", "medium.en")
+# NIMBUS_LANG (hi, ml, ta, te, kn, bn, mr, or "auto") switches the ear to a
+# multilingual Whisper: the .en models cannot hear Indian languages at all.
+# large-v3-turbo is the multilingual model with real Indic accuracy at int8 (~1.6GB).
+STT_LANG = os.environ.get("NIMBUS_LANG", "en").lower()
+STT_MODEL = os.environ.get("SMOKE_STT_MODEL",
+                           "medium.en" if STT_LANG == "en" else "large-v3-turbo")
 STT_BEAM = int(os.environ.get("SMOKE_STT_BEAM", "5"))
 # Live mode calls transcribe() on every VAD trigger, including false ones. Printing
 # the model banner and an empty "Heard:" for each buried the actual conversation.
@@ -65,7 +70,32 @@ def for_speech(text: str) -> str:
     t = re.sub(r"^\s*[-*+]\s+", "", t, flags=re.M)            # bullets
     t = re.sub(r"^\s*\d+\.\s+", "", t, flags=re.M)            # numbered lists
     t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)            # links -> label
-    return re.sub(r"\s+", " ", t).strip()
+    # Reopen sentences a model glued shut ("2026.Anything else"). Without the space
+    # the splitter treats both as one sentence and TTS reads a fused non-word.
+    # A capital letter AFTER the mark is the tell: decimals (3.14) and versions
+    # (v2.5) are followed by digits, and abbreviations (U.S.A) are preceded by
+    # capitals, so neither can match.
+    t = re.sub(r"(?<=[a-z0-9])([.!?])(?=[A-Z])", r"\1 ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    # Collapse degeneration loops. A gate run spoke "Got it, note saved. We need to
+    # respond." FIVE times over - the repeating unit was a PAIR of sentences, so a
+    # last-sentence check sails right past it. This drops any tail of up to three
+    # sentences that exactly repeats the tail before it, repeatedly, which reduces
+    # A B A B A to A B A. A person who heard themselves looping would stop; this is
+    # that reflex, installed where the loop actually happens.
+    out: list[str] = []
+    for s in re.split(r"(?<=[.!?])\s+", t):
+        out.append(s)
+        collapsed = True
+        while collapsed:
+            collapsed = False
+            for k in (1, 2, 3):
+                if len(out) >= 2 * k and [x.casefold() for x in out[-k:]] == \
+                        [x.casefold() for x in out[-2 * k:-k]]:
+                    del out[-k:]
+                    collapsed = True
+                    break
+    return " ".join(out)
 
 
 def stage(name: str):
@@ -83,39 +113,97 @@ def stage(name: str):
 _devices_shown = False
 
 
-def record_utterance() -> np.ndarray:
+def record_utterance(hands_free: bool = False) -> np.ndarray:
     # Once per process, not once per exchange. Printing 24 device lines before all 50
     # gate exchanges buries the only lines that matter.
     global _devices_shown
-    if not _devices_shown:
+    if not _devices_shown and not hands_free:
         console.print("\n[bold]Audio devices:[/bold]")
         console.print(sd.query_devices())
         _devices_shown = True
-    console.input("\n[bold green]Press Enter to arm the mic...[/bold green]")
 
-    # Open the stream and throw away the first PRIME_SECONDS. WASAPI needs a moment
-    # to spin up, and sd.rec() starts the clock before the device is really ready -
-    # so speaking immediately loses the leading phoneme. That is the prime suspect
-    # for "what's the" being heard as "Watch the" / "A worst" on some takes but not
-    # others: the model was never the variable, the onset was.
-    stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32")
-    stream.start()
-    try:
-        stream.read(int(PRIME_SECONDS * SAMPLE_RATE))  # discarded
-        console.print(f"[bold cyan]>>> SPEAK NOW ({RECORD_SECONDS:.0f}s) <<<[/bold cyan]")
-        frames, _ = stream.read(int(RECORD_SECONDS * SAMPLE_RATE))
-    finally:
-        stream.stop()
-        stream.close()
-    console.print("[dim]Recording done. The latency clock starts NOW.[/dim]")
-    mono = np.asarray(frames, dtype=np.float32)[:, 0]
+    # hands_free skips the Enter prompt and simply waits for speech. Two reasons it
+    # exists, and the second is the one that mattered: pressing Enter before every
+    # utterance is not how anyone uses an assistant, so the gate was measuring a
+    # ritual nobody performs — AND console.input() needs a terminal, which meant the
+    # gate could not run detached at all. Removing the prompt removes both.
+    if hands_free:
+        console.print("\n[bold green]listening — just talk[/bold green]")
+    else:
+        console.input("\n[bold green]Press Enter to arm the mic...[/bold green]")
 
-    # If speech is already loud in the first 150ms, the take probably started
-    # mid-word and any mistranscription is the capture's fault, not the model's.
-    lead = mono[: int(0.15 * SAMPLE_RATE)]
-    if lead.size and float(np.abs(lead).max()) > 0.15:
-        console.print("[yellow]Speech detected at the very start — you may have clipped the first word. "
-                      "Wait for the SPEAK NOW cue.[/yellow]")
+    # SPEAK FOR AS LONG AS YOU LIKE. This used to record a fixed six seconds, which is
+    # wrong in both directions at once: finish in two seconds and four seconds of
+    # silence are recorded anyway, need eight and you are cut off mid-sentence.
+    #
+    # The padding was also causing the OTHER complaint. Whisper hallucinates confident
+    # text on silence - it emits subtitle boilerplate because that is what padded the
+    # end of much of its training audio - so a buffer that is two thirds silence is
+    # close to the worst possible input. The endpointer is therefore the fix for the
+    # mishearing as much as for the timing.
+    #
+    # PRIME_SECONDS is still discarded: WASAPI needs a moment to spin up and the first
+    # frames are unreliable, which cost the leading phoneme on earlier takes.
+    from nimbus.listen import FRAME, Endpointer
+
+    # THE MICROPHONE IS ALLOWED TO CHANGE. Switching the Windows default input while
+    # a stream is open kills it with PortAudioError -9999 ("no driver installed"),
+    # and that is not an exotic failure: it happened the first time someone followed
+    # the advice to fix their input gain in Sound settings while the gate listened.
+    # Headsets connect and disconnect all day. An assistant that dies when the mic
+    # moves is measuring an assumption, not the world - so on a device error we
+    # re-ask PortAudio for the CURRENT default and start over, a few times, telling
+    # the person what happened. Only after that do we give up.
+    ep = Endpointer()
+    for attempt in range(4):
+        if attempt:
+            # Re-enumerate ONLY when recovering: PortAudio reads the default device
+            # at init, so this is how a new default becomes visible. Doing it on the
+            # happy path would pay init cost per utterance for nothing.
+            try:
+                sd._terminate(); sd._initialize()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            stream = sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=FRAME,
+                                       dtype="int16", channels=1)
+            stream.start()
+        except sd.PortAudioError as e:
+            console.print(f"[yellow]microphone unavailable ({e}) — "
+                          f"waiting for a device...[/yellow]")
+            time.sleep(2.0)
+            continue
+        try:
+            for _ in range(int(PRIME_SECONDS * SAMPLE_RATE / FRAME)):
+                stream.read(FRAME)                   # discarded
+            console.print("[bold cyan]>>> SPEAK — I'll stop when you do <<<[/bold cyan]")
+            while True:
+                buf, _overflow = stream.read(FRAME)
+                if ep.feed(bytes(buf)):
+                    break
+            break                                    # got an utterance
+        except sd.PortAudioError:
+            # The device vanished mid-listen. Anything captured so far is from a
+            # dying stream - drop it and listen fresh on whatever is default now.
+            console.print("[yellow]the microphone changed — reconnecting[/yellow]")
+            ep = Endpointer()
+            time.sleep(1.0)
+        finally:
+            try:
+                stream.stop(); stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+    else:
+        console.print("[red]no working microphone after several attempts — "
+                      "check that an input device exists in Sound settings[/red]")
+        return np.zeros(0, dtype=np.float32)
+
+    mono = ep.audio()
+    if mono is None:
+        console.print("[yellow]No speech detected.[/yellow]")
+        return np.zeros(0, dtype=np.float32)
+    console.print(f"[dim]Heard {ep.seconds:.1f}s of speech. "
+                  f"The latency clock starts NOW.[/dim]")
 
     # Keep every take. Two purposes: A/B STT settings against a real voice without
     # re-recording, and accumulate the corpus the M1 gate needs (50 real exchanges)
@@ -135,10 +223,53 @@ def record_utterance() -> np.ndarray:
     _write(archived)
     console.print(f"[dim]saved {archived.relative_to(ROOT)}[/dim]")
 
-    peak = float(np.abs(mono).max())
-    if peak < 0.05:
-        console.print(f"[yellow]Mic level very low (peak {peak:.3f}) — check input gain[/yellow]")
+    report_level(mono)
     return mono
+
+
+# Fraction of samples at digital full scale before the take is called clipped. A few
+# stray samples are normal on a plosive; a percent of them is a destroyed signal.
+CLIP_CEILING = 0.98
+CLIP_FRACTION = 0.005
+
+
+def audio_health(mono: np.ndarray) -> dict:
+    """peak, clipped fraction, and the quiet floor - the three numbers that decide
+    whether a transcript can be believed."""
+    a = np.abs(mono)
+    if a.size == 0:
+        return {"peak": 0.0, "clipped": 0.0, "floor": 0.0}
+    quiet = np.sort(a)[: max(1, a.size // 5)]      # quietest fifth ~ the room
+    return {"peak": float(a.max()),
+            "clipped": float((a >= CLIP_CEILING).mean()),
+            "floor": float(quiet.mean())}
+
+
+def report_level(mono: np.ndarray) -> dict:
+    """Say something useful about the INPUT, in both directions.
+
+    This only ever warned about audio being too quiet, so when the gain went the
+    other way it said nothing at all - and clipped audio does not fail, it
+    HALLUCINATES. Measured on this machine's own recordings at peak 0.99: three
+    Whisper configs produced three unrelated sentences from the same clip
+    ("I don't know what to do" / "I am the only one who is in the air" /
+    "How do you make it to India"), while the one clip that peaked at 0.60
+    decoded identically on all three. No STT model can recover a saturated signal,
+    so the only useful thing to do is say so plainly instead of transcribing
+    confident nonsense.
+    """
+    h = audio_health(mono)
+    if h["clipped"] > CLIP_FRACTION:
+        console.print(f"[red]Mic is CLIPPING ({h['clipped']*100:.1f}% of samples at "
+                      f"full scale). Whisper will invent words from this. "
+                      f"Lower the input level in Sound settings.[/red]")
+    elif h["peak"] < 0.05:
+        console.print(f"[yellow]Mic level very low (peak {h['peak']:.3f}) — "
+                      f"check input gain[/yellow]")
+    elif h["floor"] > 0.05:
+        console.print(f"[yellow]Noisy input (room floor {h['floor']:.3f}) — "
+                      f"the gain is high enough that silence looks like speech[/yellow]")
+    return h
 
 
 def transcribe(audio: np.ndarray) -> str | None:
@@ -164,7 +295,7 @@ def transcribe(audio: np.ndarray) -> str | None:
                 # ctranslate2 fails LAZILY: the constructor succeeds without the CUDA
                 # DLLs and only dies on the first encode, so warm up inside the try or
                 # the fallback never fires and the crash lands mid-conversation.
-                list(_stt_model.transcribe(warm, language="en", beam_size=1)[0])
+                list(_stt_model.transcribe(warm, language=(None if STT_LANG == "auto" else STT_LANG), beam_size=1)[0])
                 if not QUIET:
                     console.print(f"[dim]STT {STT_MODEL} on CUDA (beam {STT_BEAM})[/dim]")
             except Exception as e:
@@ -173,25 +304,57 @@ def transcribe(audio: np.ndarray) -> str | None:
                     f"{str(e).splitlines()[0][:70]}) — STT on CPU[/yellow]"
                 )
                 _stt_model = WhisperModel(STT_MODEL, device="cpu", compute_type="int8")
-                list(_stt_model.transcribe(warm, language="en", beam_size=1)[0])
+                list(_stt_model.transcribe(warm, language=(None if STT_LANG == "auto" else STT_LANG), beam_size=1)[0])
     model = _stt_model
 
+    if audio.size == 0:
+        return None
+
     with stage("stt_transcribe"):
-        # vad_filter drops the silence around the utterance; a fixed 6s buffer is
-        # mostly silence and Whisper is known to degrade on that. NOTE: this is
-        # principled, not yet validated as the fix for the real mishearing
-        # ("what's the weather today" -> "A worst weather today"). A 4-way sweep
-        # (beam 1/5 x vad on/off) on synthetic speech showed no difference at all,
-        # so config is probably not the lever - model size and acoustics are.
-        # Settle it against a real take: smoke_test.py --replay
-        segments, _ = model.transcribe(
+        # HALLUCINATION GUARDS. Whisper does not fail by returning nothing; it fails by
+        # returning something confident and invented. Four settings and one filter:
+        #
+        #   temperature=0        no sampling fallback. The default ladder retries with
+        #                        rising temperature when a decode looks bad, and a hot
+        #                        retry on unclear audio is exactly when it makes things up.
+        #   no_speech_threshold  drop a segment the model itself thinks is silence.
+        #   log_prob_threshold   drop a segment it is not confident about.
+        #   compression_ratio    catches the repetition shape ("you you you you"), where
+        #                        the text compresses far better than real speech.
+        #
+        # These are cheap and they only ever REMOVE output, so the failure mode is
+        # hearing nothing rather than hearing something that was never said. For a
+        # thing that takes actions on your behalf, that is the right direction to fail.
+        segments, info = model.transcribe(
             audio,
-            language="en",
+            language=(None if STT_LANG == "auto" else STT_LANG),
             beam_size=STT_BEAM,
             vad_filter=True,
             condition_on_previous_text=False,
+            temperature=0.0,
+            no_speech_threshold=0.6,
+            log_prob_threshold=-1.0,
+            compression_ratio_threshold=2.4,
         )
-        text = " ".join(s.text.strip() for s in segments).strip()
+        kept, dropped = [], []
+        for s in segments:
+            if getattr(s, "no_speech_prob", 0.0) > 0.6:
+                dropped.append(s.text.strip())
+                continue
+            kept.append(s.text.strip())
+        text = " ".join(kept).strip()
+
+    from nimbus.listen import is_phantom
+
+    if is_phantom(text):
+        # The subtitle boilerplate Whisper emits on silence - "Thank you.",
+        # "Thanks for watching!" - is not something a person says to an assistant.
+        if not QUIET:
+            console.print(f"[yellow]Ignoring {text!r} — that's what Whisper says when "
+                          f"it hears nothing.[/yellow]")
+        return None
+    if dropped and not QUIET:
+        console.print(f"[dim]dropped {len(dropped)} low-confidence segment(s)[/dim]")
     if not QUIET:
         console.print(f"[bold]Heard:[/bold] {text!r}")
     return text or None
@@ -340,18 +503,180 @@ def ask_llm(text: str) -> str | None:
     return answer.text or None
 
 
-def speak(text: str) -> None:
-    # Piper won the 2026-07-30 TTS bake-off on this CPU: ~1s/sentence warm vs
-    # Kokoro's 2.4-7.7s (and Kokoro's ConvTranspose op crashes under DirectML).
-    voice_path = MODELS / os.environ.get("SMOKE_TTS_VOICE", "en_US-lessac-medium.onnx")
-    if not voice_path.exists():
-        console.print("[yellow]TTS skipped: run setup.ps1 to download the Piper voice[/yellow]")
-        return
+_tts_cache: dict[str, tuple] = {}
+SPEECH_CACHE_LINES = 128
+
+
+def _remember(render):
+    """Reuse audio for lines already spoken. Memory only: replies are personal, so the
+    audio is never written to disk. Rendering is serialised because the phonemizer
+    (espeak) keeps global state and is not safe to call from two threads at once.
+    """
+    import threading
+    from functools import lru_cache
+
+    lock = threading.Lock()
+    cached = lru_cache(maxsize=SPEECH_CACHE_LINES)(render)
+
+    def speak_line(s: str) -> np.ndarray:
+        with lock:
+            return cached(s).copy()
+
+    return speak_line
+
+
+def _load_voice(name: str) -> tuple:
+    """Return (render_fn, sample_rate) for a voice name, loaded once per process.
+
+    Two engines, chosen by the name rather than by a flag:
+
+      kokoro:<voice>   the natural one. ~1,255ms a line, 2.8x realtime.
+      <piper-voice>    the fast one. ~171ms a line, 21x realtime.
+
+    Kokoro was REJECTED here on 2026-07-30 at 2,369-7,680ms on CPU, and that was
+    true. Installing CUDA for Whisper gave onnxruntime a working GPU provider and
+    the same model now runs at ~1,255ms. A measurement is true about a
+    CONFIGURATION, not about a model — this is the second time in this project a
+    settled decision was overturned by a change somewhere else entirely.
+
+    The model is cached per process because loading it costs far more than using it,
+    and a voice assistant that reloads its voice every sentence is the same bug the
+    Whisper path had (36,539ms first call against 582ms cached).
+    """
+    if name in _tts_cache:
+        return _tts_cache[name]
+
+    # fx:<preset>:<base voice> - wrap ANY base voice in a local DSP character.
+    # "fx:sovereign:kokoro:am_michael" is the deep, commanding AI register, entirely
+    # offline. The preset shapes character; the base voice is still whatever follows.
+    if name.startswith("fx:"):
+        from nimbus import voice_fx
+
+        _, preset, base = name.split(":", 2)
+        base_render, sr = _load_voice(base)
+
+        def render(s: str) -> np.ndarray:
+            return voice_fx.apply(base_render(s), sr, preset)
+
+        _tts_cache[name] = (render, sr)
+        return _tts_cache[name]
+
+    # clone:<name> — a voice cloned from a reference YOU placed. Composes under DSP as
+    # fx:sovereign:clone:<name>. Raises with an actionable message if the backend is
+    # not set up, rather than failing silent mid-sentence.
+    if name.startswith("clone:"):
+        from nimbus import voice_clone
+
+        return voice_clone.render(name.split(":", 1)[1])
+
+    if name.startswith("kokoro:"):
+        from kokoro_onnx import Kokoro
+
+        # kokoro:<voice>                       one stock voice
+        # kokoro:bm_george*0.6+am_michael*0.4  a BLEND - Kokoro voices are style
+        #                                      vectors, so a weighted mix is a new,
+        #                                      original timbre: Apache-2.0, offline, $0
+        # kokoro:hf_alpha@hi                   any of the above in another language
+        #                                      (Kokoro ships Hindi, among others)
+        spec = name.split(":", 1)[1] or "bm_george"
+        spec, _, lang = spec.partition("@")
+        lang = lang or "en-us"
+        parts = []
+        for term in spec.split("+"):
+            vid, _, w = term.strip().partition("*")
+            parts.append((vid.strip(), float(w) if w else 1.0))
+        with stage("tts_model_load (excluded from budget)"):
+            k = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
+        # Validate the voice HERE, not at synthesis time. Kokoro loads happily with a
+        # bad voice id and only raises when you ask it to speak - which means the
+        # fallback never fires and the assistant goes mute mid-sentence instead of
+        # quietly using Piper. Fail at load, where there is still a way out.
+        available = list(k.get_voices()) if hasattr(k, "get_voices") else []
+        for vid, _w in parts:
+            if available and vid not in available:
+                raise ValueError(f"kokoro voice {vid!r} not available "
+                                 f"(have: {', '.join(sorted(available)[:6])}…)")
+        if len(parts) == 1:
+            voice = parts[0][0]
+        else:
+            total = sum(w for _v, w in parts)
+            voice = sum(k.get_voice_style(v) * (w / total) for v, w in parts)
+
+        def render(s: str) -> np.ndarray:
+            samples, _sr = k.create(s, voice=voice, speed=1.0, lang=lang)
+            return np.asarray(samples, dtype=np.float32)
+
+        _tts_cache[name] = (_remember(render), 24000)
+        return _tts_cache[name]
+
     from piper import PiperVoice
 
+    path = MODELS / (name if name.endswith(".onnx") else f"{name}.onnx")
     with stage("tts_model_load (excluded from budget)"):
-        voice = PiperVoice.load(str(voice_path))
-    sr = voice.config.sample_rate
+        voice = PiperVoice.load(str(path))
+
+    def render(s: str) -> np.ndarray:
+        pcm = b"".join(c.audio_int16_bytes for c in voice.synthesize(s))
+        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+    _tts_cache[name] = (render, voice.config.sample_rate)
+    return _tts_cache[name]
+
+
+# Where a clause may be cut. Commas and semicolons first, then the conjunctions a
+# person naturally pauses before anyway - cutting where a speaker would breathe is
+# what keeps this from sounding chopped.
+_CLAUSE = re.compile(r",|;|:| and | but | so | though | because | while | which ")
+
+# Cut only if the opening sentence is long enough that the wait is audible, keep the
+# spoken chunk long enough to carry natural prosody, and leave a real remainder.
+# A two-word opening fragment reads as a stutter, which is a worse defect than the
+# delay it saves.
+FIRST_CLAUSE_MIN = 24
+FIRST_CLAUSE_MAX = 60
+FIRST_CLAUSE_REMAINDER_MIN = 16
+
+
+def _split_first_clause(sentences: list[str]) -> list[str]:
+    """Break the opening sentence at its first clause boundary, if that helps.
+
+    Returns the sentence list unchanged when splitting would not pay - short
+    openings already synthesize fast, and chopping them only costs naturalness.
+    """
+    if not sentences:
+        return sentences
+    head = sentences[0]
+    if len(head) <= FIRST_CLAUSE_MAX:
+        return sentences
+    best = None
+    for m in _CLAUSE.finditer(head):
+        # Cut AFTER a comma, BEFORE a conjunction: "well, and I hope" reads wrong
+        # spoken as two units; "well," then "and I hope" reads right.
+        cut = m.end() if m.group().strip() in (",", ";", ":") else m.start()
+        if cut < FIRST_CLAUSE_MIN:
+            continue
+        if len(head) - cut < FIRST_CLAUSE_REMAINDER_MIN:
+            break
+        best = cut
+        break
+    if best is None:
+        return sentences
+    return [head[:best].strip(), head[best:].strip()] + sentences[1:]
+
+
+def speak(text: str) -> None:
+    name = os.environ.get("SMOKE_TTS_VOICE", "kokoro:bm_george")
+    try:
+        render, sr = _load_voice(name)
+    except Exception as e:  # noqa: BLE001
+        # Never go mute. A voice that fails to load should cost naturalness, not speech.
+        console.print(f"[yellow]{name} unavailable ({type(e).__name__}) — "
+                      f"falling back to Piper[/yellow]")
+        try:
+            render, sr = _load_voice("en_US-lessac-medium")
+        except Exception:  # noqa: BLE001
+            console.print("[yellow]TTS skipped: run setup.ps1 to download a voice[/yellow]")
+            return
 
     # Sentence-level streaming: synthesize the FIRST sentence, start playing it, then
     # synthesize the rest while it plays. Time-to-first-audio must not grow with the
@@ -360,10 +685,13 @@ def speak(text: str) -> None:
     # previewed here so the measurement reflects what M1 will feel like.
     text = for_speech(text)
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
-
-    def render(s: str) -> np.ndarray:
-        pcm = b"".join(c.audio_int16_bytes for c in voice.synthesize(s))
-        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+    # Speak the first CLAUSE, not the first sentence. Measured on Kokoro, synthesis
+    # is roughly linear in characters (~19ms each on top of ~250ms fixed), so a long
+    # opening sentence is paid for in silence before a single sample is heard:
+    #     34 chars -> 809ms      73 chars -> 1,600ms      145 chars -> 2,804ms
+    # Cutting the first sentence at its first clause boundary halves that, and the
+    # rest is synthesized while the clause plays.
+    sentences = _split_first_clause(sentences)
 
     with stage("tts_first_sentence"):
         first = render(sentences[0])

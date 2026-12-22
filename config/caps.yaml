@@ -4,17 +4,46 @@
 # These are PLACEHOLDERS: verify each before M2 coding starts (the burn table).
 as_of: 2026-07-30
 providers:
+  # THE ONLY PAID PROVIDER, AND IT IS OFF UNLESS YOU TURN IT ON TWICE.
+  #
+  # $0-forever is a hard premise, not a preference — it is enforced in
+  # forbidden_prefixes and in capability.Executor.usable. Claude is a paid API, so
+  # "use Claude" and "$0 forever" cannot both be unconditionally true.
+  #
+  # The resolution is to make the ceiling OPTIONAL and EXPLICIT rather than to weaken
+  # the premise. Two gates, both required:
+  #
+  #   ANTHROPIC_API_KEY   your own key, your own billing
+  #   NIMBUS_ALLOW_PAID=1 a deliberate switch, so a key sitting in .env for another
+  #                       project can never start spending money on its own
+  #
+  # Without both, this provider does not exist as far as the router is concerned —
+  # the same mechanism that already makes an unset provider inert. Nothing about the
+  # default install changes.
+  anthropic:
+    base_url: https://api.anthropic.com/v1
+    key_ref: env:ANTHROPIC_API_KEY
+    tier: paid-ceiling
+    pinned_model: claude-sonnet-5
+    cost: paid            # read by the ledger, and by anything that must refuse paid calls
+    caps: your-own-account
+
   groq:
     base_url: https://api.groq.com/openai/v1
     key_ref: keyring:nimbus/groq        # dev fallback: .env GROQ_API_KEY
     tier: fast-free
     pinned_model: llama-3.3-70b-versatile  # re-verify tool-call support at M2
     caps: verify-at-m2                      # per-model RPM/RPD from console.groq.com/docs
+  # The key sat in .env from day one while the provider served nothing: the base_url
+  # pointed at the native API root, and every OpenAI-style call 404'd. Google's
+  # OpenAI-compatible surface lives under /v1beta/openai - with that path, the same
+  # key reaches the Gemini 2.5 family on the free tier. An entire frontier lab was
+  # one URL path away the whole time.
   google_ai_studio:
-    base_url: https://generativelanguage.googleapis.com
-    key_ref: keyring:nimbus/google
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    key_ref: env:GOOGLE_AI_STUDIO_KEY
     tier: deep-free
-    pinned_model: gemini-flash-free        # re-verify exact free model id at M2
+    pinned_model: gemini-2.5-flash
     caps: verify-at-m2
   openrouter:
     base_url: https://openrouter.ai/api/v1
@@ -34,8 +63,32 @@ providers:
     tier: deep-free-burst                   # one-time trial credits, reserve for bursts
     pinned_model: nemotron                  # pick exact model at M2
     caps: { window: total, limit: verify-at-m2 }  # 1000-5000 one-time credits
+    # 2026-12-19: EVERY model 403 'Authorization failed' - trial credits spent or key revoked.
+    # Regenerate at build.nvidia.com to bring this provider back.
   ollama_local:
     base_url: http://localhost:11434/v1
     tier: local
-    pinned_model: qwen2.5:3b     # install Ollama at M2
+    pinned_model: qwen3.5:4b     # 2026-12-19: qwen2.5:3b was no longer installed - the floor was silently gone
     caps: none
+    # Qwen3.x thinks by default on the OpenAI endpoint: 33s and an EMPTY reply measured.
+    # This one field took it to 0.9s with a real answer. See Router.extras.
+    request_extras: { reasoning_effort: none }
+
+  # Ollama's HOSTED service, which is a different thing from the local daemon above and
+  # needs the key the local one does not. Added because OpenRouter's free tier now
+  # returns 429 on every model, so the third leg of each failover chain was dead.
+  #
+  # The catalog lists 18 models and the key reaches 4. deepseek-v4-pro, glm-5.2,
+  # qwen3.5:397b, kimi-k2.7-code and seven others answer 403: paid plans only. They are
+  # excluded on the same rule as NIM's "~" proprietary proxies - $0 forever is a hard
+  # premise, not a preference, and a route that needs a card is not a route.
+  #
+  # Measured with a real tool-calling probe: gemma4:31b 1,036ms TOOL OK,
+  # gpt-oss:20b 1,131ms TOOL OK. gpt-oss:120b and minimax-m3 answer but did not call
+  # the tool, so they serve chat and reasoning rather than commands.
+  ollama_cloud:
+    base_url: https://ollama.com/v1
+    key_ref: env:OLLAMA_API_KEY
+    tier: deep-free
+    pinned_model: gemma4:31b
+    caps: free-tier-limits-unverified   # 2026-12-19: every model returns 402 'add usage' - effectively paid now   # ledger will find the ceiling before I guess it

@@ -20,19 +20,29 @@ is not an assistant you keep.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+import time
 from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
 from .compress import count_tokens, trim_history
+from .deadline import budget
+from .deadline import current as current_deadline
+from .fastpath import match as fast_match
 from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
+from .traces import Traces, Turn, failover_depth
+from .work import Done, Verdict, summary as work_summary, verify
+
+log = logging.getLogger("nimbus.agent")
 
 # Tool results that are Class L (design doc, component 6): note bodies, reminders, file
 # paths. These never re-enter a hosted prompt; the agent stops and answers locally.
-LOCAL_ONLY = {"search_notes", "list_reminders", "find_file"}
+LOCAL_ONLY = {"search_notes", "search_brain", "list_reminders", "find_file"}
 
 # Explicit separator between the conversational half of the prompt and the tool half.
 # The first version split on the literal string "You have tools"; rewording TOOLS_BLOCK
@@ -54,9 +64,35 @@ def load_persona(name: str | None = None) -> tuple[str, str]:
     cfg = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/personas.yaml").read_text())
     key = name or os.environ.get("NIMBUS_PERSONA") or cfg.get("default", "cloud")
     p = cfg["personas"].get(key) or cfg["personas"][cfg["default"]]
+    lang = LANGS.get(os.environ.get("NIMBUS_LANG", "en").lower())
+    voice = os.environ.get("NIMBUS_VOICE") or p.get("voice", "kokoro:bm_george")
+    tongue = ""
+    if lang:
+        # Speak the person's language. Frontier models already do Hindi, Malayalam and
+        # Tamil well; the gap in Indian-language voice assistants was never the brain,
+        # it was ears and mouth. Mixed speech ("Hinglish") is answered in kind.
+        name, lang_voice = lang
+        tongue = (f"\n\nLANGUAGE: the person speaks {name}, often mixed with English. "
+                  f"Reply in {name} written in its own script, matching how they mix "
+                  f"in English words. Keep tool arguments in English.")
+        voice = os.environ.get("NIMBUS_VOICE") or lang_voice or voice
     return (f"{p['prompt'].strip()}\n\n{cfg.get('behaviour', '').strip()}\n\n"
-            f"{cfg['universal'].strip()}\n\n{TOOLS_BLOCK}",
-            p.get("voice", "en_US-lessac-medium"))
+            f"{cfg['universal'].strip()}\n\n{TOOLS_BLOCK}{tongue}",
+            voice)
+
+
+# NIMBUS_LANG -> (language name, local voice). A voice of None keeps the persona voice:
+# Kokoro ships Hindi; for the others the persona voice reads English words and a
+# matching Piper voice is the next step (models are ~60MB each, all local).
+LANGS = {
+    "hi": ("Hindi", "kokoro:hm_omega@hi"),
+    "ml": ("Malayalam", None),
+    "ta": ("Tamil", None),
+    "te": ("Telugu", None),
+    "kn": ("Kannada", None),
+    "bn": ("Bengali", None),
+    "mr": ("Marathi", None),
+}
 
 
 # CONVERSATION FIRST. The previous version commanded "use tools rather than guessing"
@@ -132,16 +168,26 @@ class TurnResult:
     tokens_in: int = 0
 
 
+# Held back from the step loop so there is always time left to say something. Sized
+# from the measurement, not from taste: first token lands in 0.3-1.0s and the closing
+# sentence is short, so 2.5s covers it with room for one slow provider.
+TURN_RESERVE_S = 2.5
+
+
 class Agent:
     """A conversation with hands. Owns history, the tool loop, and the safety gate."""
 
     def __init__(self, *, router: Router | None = None, executor: Executor | None = None,
                  system: str = SYSTEM, max_steps: int = 4,
                  max_turns: int = 6, max_history_tokens: int = 1200,
-                 memory: "Memory | None" = None, use_memory: bool = True) -> None:
+                 memory: "Memory | None" = None, use_memory: bool = True,
+                 turn_budget_s: float | None = None) -> None:
         from .memory import Memory
 
         self.router = router or Router()
+        # Starts a background thread that pins the local model in VRAM. The classifier
+        # runs before every turn, and a cold local model costs 17s against ~3s warm.
+        self.router.warm_local()
         self.executor = executor or Executor()
         # Two prompts from one string, split on an explicit marker.
         self.system = system.replace(TOOL_MARKER + "\n", "").replace(TOOL_MARKER, "")
@@ -152,6 +198,12 @@ class Agent:
         self.max_steps = max_steps
         self.max_turns = max_turns
         self.max_history_tokens = max_history_tokens
+        # max_steps bounds how many times it may THINK; this bounds how long the person
+        # waits. They are different limits and the second one was missing: four steps
+        # of two seconds each is fine, four steps of eight is not, and only a clock can
+        # tell those apart.
+        self.turn_budget_s = float(turn_budget_s or
+                                   self.router.models.get("turn_budget_s", 12))
         self.history: list[dict] = []
         self._memory_context = ""
         self.learned_this_turn: list[str] = []
@@ -161,6 +213,19 @@ class Agent:
         # stranger, which is the largest single gap between an assistant and someone.
         self.memory = memory or (Memory() if use_memory else None)
         self.recalled: list[str] = []
+        # P8 Phase 1. One row per turn, joining what the ledger and the audit log each
+        # only half-knew. Purely observational - it changes no decision, it only makes
+        # the decisions inspectable afterwards. Off with NIMBUS_TRACE=0 for benchmarks
+        # that should not pollute the record.
+        self.traces: Traces | None = None
+        if os.environ.get("NIMBUS_TRACE", "1") != "0":
+            try:
+                self.traces = Traces()
+            except Exception as e:  # noqa: BLE001 - telemetry must never block a turn
+                log.warning("trace store unavailable: %s", e)
+        self._gate: dict[str, Any] = {}
+        self._direction = ""      # delivery instruction from vocal affect, per turn
+        self._checks_this_turn: list[Done] = []
 
     # ---------- helpers ----------
 
@@ -171,11 +236,23 @@ class Agent:
         # exist. The tool vocabulary has to leave the prompt entirely for a conversation,
         # not just leave the request.
         system = self.system if tools else self.system_conversation
+        # The clock goes IN THE PROMPT. Without it, a model asked "what's going on"
+        # volunteered "it's 10:29 PM on Tuesday, August 4" - a confident timestamp
+        # invented from nothing, four days stale, spoken aloud. A conversational turn
+        # attaches no tools, so get_time cannot save it; the only clock a chat model
+        # can read is the one written where it can see it.
+        system = f"{system}\n\nRight now it is {datetime.now():%A, %B %d %Y, %I:%M %p}."
         # Only the lines relevant to THIS utterance are injected - never the whole
         # store. Cheaper, and a model ignores one true fact buried in fifty irrelevant
         # ones. Memory text is Class L, so this is the only place it may appear.
         if self._memory_context:
             system = f"{system}\n\n{self._memory_context}"
+        # Vocal affect (P9/S1) arrives as an instruction about DELIVERY and nothing
+        # else. It never names an emotion, never mentions that anything was measured,
+        # and never describes the person - see nimbus/affect.py for why. A model told
+        # "the user is angry" eventually says "I can tell you're angry".
+        if self._direction:
+            system = f"{system}\n\n{self._direction}"
         return ([{"role": "system", "content": system}] + self.history + (extra or []))
 
     @staticmethod
@@ -252,6 +329,48 @@ class Agent:
         r"\b(what(?:'s| is)? my name|who am i|what do you call me|"
         r"do you (?:know|remember) my name)\b", re.I)
 
+    def _fast_path(self, text: str) -> "TurnResult | None":
+        """Run an unambiguous command without a model. None means 'not one of mine'.
+
+        It goes through the SAME executor, verification and trace path as any other
+        action - being fast is not a licence to be unaccountable. A failure here is
+        NOT fatal: it returns None and the turn continues to the model, because a
+        broken shortcut must never remove a capability that already worked.
+        """
+        rule = fast_match(text)
+        if rule is None:
+            return None
+        started = time.perf_counter()
+        try:
+            out = self.executor.execute(rule.tool, dict(rule.args))
+        except Exception as e:  # noqa: BLE001 - includes ConfirmationRequired
+            log.warning("fast path %s failed (%s) - falling through to the model",
+                        rule.tool, type(e).__name__)
+            return None
+        if not out.ok:
+            return None
+
+        step = Step(rule.tool, dict(rule.args), out.ok, out.result, out.error)
+        self._steps_this_turn = [step]
+        check = verify(rule.tool, dict(rule.args), out.result, out.ok)
+        self._checks_this_turn = [Done(rule.tool, dict(rule.args), out.ok,
+                                       out.result, check)]
+        if check.verdict is Verdict.FAILED:
+            # Observed NOT to have happened. Hand it to the model rather than saying
+            # "Paused." about a thing that did not pause.
+            return None
+
+        said = rule.say(out.result)
+        self.history += [{"role": "user", "content": text},
+                         {"role": "assistant", "content": said}]
+        # provider/model stay empty: this turn cost nothing, and the $0 ledger wants
+        # those counted rather than invisible.
+        self._record(text, task="fastpath", outcome="fastpath", steps=[step],
+                     started=started)
+        log.info("fast path: %s in %.0fms", rule.tool,
+                 (time.perf_counter() - started) * 1000)
+        return TurnResult(said, [step])
+
     def _deterministic_answer(self, text: str) -> str | None:
         if self._WHO_ARE_YOU.search(text):
             return "Nimbus."
@@ -281,11 +400,107 @@ class Agent:
         r"check|watch for|tell me when|later|"
         r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|forecast|"
         r"news|headline|happen(ed|ing)|price|stock|bitcoin|"
+        # Video, added with the media pack. "cut" and "clip" are the two words people
+        # actually reach for; "trim" is the one documentation uses and nobody says.
+        r"video|clip|footage|trim|crop|resize|thumbnail|frame|subtitle|caption|"
+        r"cut .{0,15}(out|off|from)|join|merge|splice|mp4|audio (out|from|track)|"
         r"time|clock|date|what day|today|tonight|tomorrow|"
         # NO trailing \b. Stems must match inflections - with it, "rain" failed to match
         # "raining" and "happen" failed "happening", so "is it raining out" got no tools
         # at all. Every stem in this list was silently broken by one character.
-        r"coming up|my (notes|reminders|jobs|schedule)|working on)", re.I)
+        r"coming up|my (notes|reminders|jobs|schedule)|working on|"
+        # Hands (computer use). The verbs people use for a screen: they click, tap,
+        # press, tick, fill, type, and they ask WHERE things are.
+        r"click|tap|press|hit (the|that)|tick|untick|select|fill|type |enter .{0,12}in|"
+        r"point|show me (where|how)|where('s| is) the|minimi[sz]|maximi[sz]|switch to|"
+        r"(on|in) (my|this|the) (screen|window|page)|what can i (do|click))", re.I)
+
+    def _gate_and_speculate(self, text: str, task: Task) -> tuple[list[dict], str | None]:
+        """Decide whether to attach tools WITHOUT making the person wait on the decision.
+
+        Returns (tools, speculative_answer). A non-None answer means: the classifier
+        said TALK, and here is the reply, already computed.
+
+        THE MEASUREMENT THAT FORCED THIS. A chat turn split, timed stage by stage:
+
+            memory        4 ms
+            classifier 2261-7566 ms     <- a local 3B deciding IF tools are needed
+            answer      132- 246 ms     <- the actual reply, from a frontier model
+
+        The doorman was taking ten times longer than the concierge. Every turn the
+        regex could not pre-clear queued behind a slow local judgment, and the gate
+        run showed the result: groq answered in 349ms inside a turn that took 4,467.
+
+        The classifier and the answer do not depend on each other, so they run
+        CONCURRENTLY: kick off the plain conversational reply immediately, ask the
+        classifier in parallel. TALK -> the answer is already in hand, and the
+        classifier's latency vanishes from the turn entirely. ACTION -> discard the
+        speculative reply and run the tool loop as before, no slower than today.
+
+        The discarded call costs free-tier tokens on the rare regex-missed action
+        turn. That is the whole price, and it buys seconds off every chat turn -
+        tokens are the cheap currency here, waiting is the expensive one.
+        """
+        self._spec_choice = None
+        self._spec_first_ms = 0.0
+        self._gate = {"regex": False, "model": None, "failed": False}
+        self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
+        if self._gate["regex"]:
+            # Obvious action: no classifier, no speculation, straight to the loop.
+            return registry.openai_schemas(self._packs_for(text)), None
+
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
+        def answer():
+            # answer() streams, and streaming is load-bearing: a non-streamed call is
+            # one opaque blocking wait the deadline cannot see inside. The first
+            # version used chat_with_tools here and a "fast" chat turn ran 16.7s on
+            # a first-call thinking spike - inside the budget, invisible to it.
+            return self.router.answer(self._messages([], tools=False), task=task)
+
+        # Each worker gets its own COPY of the context so the turn budget follows the
+        # work across threads. One shared Context cannot be entered twice concurrently,
+        # and no context at all would mean the speculative call runs unbudgeted -
+        # exempt from the very deadline machinery built two commits ago.
+        from concurrent.futures import TimeoutError as FutTimeout
+
+        # NOT a `with` block. Exiting the context manager joins every worker, which
+        # quietly reintroduces both waits this method exists to remove: an ACTION
+        # verdict would stall on the discarded speculative answer, and a timed-out
+        # judge would be waited for right after being timed out. The pool is torn
+        # down without waiting; a straggler thread finishes into the void.
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            f_ans = pool.submit(contextvars.copy_context().run, answer)
+            f_gate = pool.submit(contextvars.copy_context().run,
+                                 self._classify_wants_action, text)
+            try:
+                # The VERDICT gets a deadline of its own, on top of the per-call
+                # bounds inside: a judge that has said nothing in this long is in a
+                # degraded state, and the established rule for a degraded gate is to
+                # fail OPEN - attach the tools, spend tokens, keep the capability.
+                dl = current_deadline()
+                wants_action = f_gate.result(
+                    timeout=min(2.5, dl.remaining_s(reserve=True)) if dl else 6.0)
+            except FutTimeout:
+                log.warning("gate judge produced no verdict in time - failing open")
+                self._gate["failed"] = True
+                wants_action = True
+            if wants_action:
+                # The judge overrules the speculation; nobody ever hears it.
+                f_ans.cancel()
+                return registry.openai_schemas(self._packs_for(text)), None
+            try:
+                ans = f_ans.result(timeout=self.turn_budget_s)
+                self._spec_choice, self._spec_first_ms = ans.choice, ans.first_token_ms
+                return [], ans.text
+            except (NoProviderAvailable, FutTimeout):
+                # No answer came back; fall through to the normal no-tools loop,
+                # which owns the human-voiced failure line.
+                return [], None
+        finally:
+            pool.shutdown(wait=False)
 
     def _tools_for(self, text: str) -> list[dict]:
         """Decide whether this utterance wants an action.
@@ -300,7 +515,13 @@ class Agent:
         tier was built for. Generalising to phrasings nobody wrote down is what models
         are for; hand-maintaining a vocabulary is what they replace.
         """
-        if self._WANTS_TOOL.search(text or "") or self._classify_wants_action(text):
+        # Record WHICH mechanism opened the gate, not just that it opened. "no tools
+        # were attached" and "tools were attached and went unused" are different bugs
+        # with different fixes, and reading them as one thing is precisely what sent me
+        # after phrasing when the real fault was routing. See nimbus/traces.py.
+        self._gate = {"regex": False, "model": None, "failed": False}
+        self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
+        if self._gate["regex"] or self._classify_wants_action(text):
             return registry.openai_schemas(self._packs_for(text))
         return []
 
@@ -320,6 +541,8 @@ class Agent:
         ("web", r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|"
                 r"forecast|news|headline|happen|price|stock|bitcoin|search|google|"
                 r"look up|who (is|was)|what is|tell me about"),
+        ("hands", r"click|tap|press|tick|select|fill|type |point|show me|where|"
+                  r"minimi[sz]|maximi[sz]|switch to|screen|window|page|button|tab"),
         ("autonomy", r"later|check .*(at|in) |tell me when|watch|keep an eye|"
                      r"what are you (working|doing)|my jobs|cancel"),
     ]
@@ -356,20 +579,71 @@ class Agent:
     )
 
     def _classify_wants_action(self, text: str) -> bool:
-        for provider in self.router.models.get("tiers", {}).get("local", []):
+        """Ask the local model whether this utterance wants an action.
+
+        WHEN THIS CANNOT RUN IT ANSWERS YES, and that reversal is the whole point.
+
+        It used to return False on any failure, with a comment saying an outage must
+        not block a turn. But False is not neutral - it is the answer "this person
+        wants nothing done", asserted with total confidence by a component that just
+        admitted it cannot think. The local model was not installed AT ALL for an
+        unknown stretch of this build, so every utterance the regex missed was quietly
+        classified as small talk. Action recall on the broad corpus was 7.5%.
+
+        The two failures are not equal in cost. Wrongly attaching tools sends schemas
+        the model is free to ignore - measured on 100 utterances, that produced ZERO
+        intrusive actions, because a model handed a reminder tool and asked how its
+        day is going simply does not call it. Wrongly withholding them makes the
+        request impossible to fulfil no matter how good the model is, and the person
+        hears cheerful chat instead of the thing they asked for. Tokens are the price
+        of one mistake; the product is the price of the other.
+
+        So an outage now degrades toward CAPABLE. It also stops being invisible:
+        silence here is what let a missing model masquerade as a prompt problem
+        through several days of prompt edits that could never have fixed it.
+
+        THE JUDGE NOW ROUTES like every other call, via routes.gate in models.yaml.
+        It lived exclusively on the local 3B "because a classifier should cost
+        nothing" - and the cost turned up somewhere worse than tokens: 2.3-7.6s of
+        wall clock on the critical path of every chat turn, ten times the answer
+        itself. Four output tokens do not need a resident model; they need the
+        fastest correct verdict reachable, and the utterance already travels to
+        hosted models for the answer, so judging it there exposes nothing new.
+        """
+        route = self.router.models.get("routes", {}).get("gate", [])
+        candidates = ([(c["provider"], c["model"]) for c in route] or
+                      [(p, self.router.caps["providers"][p]["pinned_model"])
+                       for p in self.router.models.get("tiers", {}).get("local", [])])
+        for provider, model in candidates:
             if not self.router.available(provider):
                 continue
+            if not self.router.ledger.has_headroom(provider, model,
+                                                   self.router._caps_for(provider)):
+                continue    # a judge the ledger knows is exhausted only wastes a slice
             try:
-                model = self.router.caps["providers"][provider]["pinned_model"]
-                r = self.router._client(provider).chat.completions.create(
-                    model=model, max_tokens=4,
-                    messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
-                              {"role": "user", "content": text}],
-                )
-                return "ACTION" in (r.choices[0].message.content or "").upper()
-            except Exception:  # noqa: BLE001 - a classifier outage must not block a turn
-                return False
-        return False
+                # _bounded because this too is one blocking SDK call, and the 34.4s
+                # turn tonight died exactly here: judge on a cold local rung, no wall
+                # clock, the person attached to a prefill nobody bounded. Every model
+                # call gets the same clock. No exceptions - the exceptions are where
+                # the tail lives.
+                r = self.router._bounded(
+                    lambda: self.router._timed_client(provider).chat.completions.create(
+                        model=model, max_tokens=4,
+                        messages=[{"role": "system", "content": self._CLASSIFIER_SYSTEM},
+                                  {"role": "user", "content": text}],
+                        **self.router.extras(provider),
+                    ), provider)
+                said = "ACTION" in (r.choices[0].message.content or "").upper()
+                self._gate["model"] = said
+                return said
+            except Exception as e:  # noqa: BLE001
+                log.warning("gate judge %s/%s unavailable (%s) - trying next",
+                            provider, model, type(e).__name__)
+                continue
+        log.warning("no gate judge reachable - attaching tools on every turn; "
+                    "recall matters more than tokens")
+        self._gate["failed"] = True
+        return True
 
     def _memory_shortcircuit(self, name: str, args: dict) -> str | None:
         """Refuse to search the world for something we already know about this person.
@@ -446,13 +720,23 @@ class Agent:
         # the details are in your reminders" having booked nothing at all. Claiming a
         # completed action that never happened is the worst failure this system can
         # have - worse than refusing, worse than being slow.
-        done = [s.tool for s in self._steps_this_turn if s.ok]
+        # VERIFIED, not merely called. `s.ok` means the tool returned without raising,
+        # which is a fact about an API and not about the world. A write that returned
+        # cleanly and produced no file is `ok` and did nothing. So the ledger now
+        # carries only steps that were OBSERVED to have taken effect, and names the
+        # unverified ones separately rather than folding them into either column.
+        done = [d.tool for d in self._checks_this_turn if d.trustworthy]
+        unsure = [d.tool for d in self._checks_this_turn
+                  if d.ran_ok and d.check.verdict is Verdict.UNKNOWN]
         # Phrase this as a CONSTRAINT, never as a sentence. The first version read
         # "You successfully used: web_search" and the model repeated it back to the user
         # verbatim - "I successfully used web_search." Anything quotable in an internal
         # note will eventually be quoted.
-        ledger = (f"(internal note, never mention tool names to the user: actions that "
-                  f"actually succeeded this turn = {done or 'NONE'})")
+        ledger = (f"(internal note, never mention tool names to the user: actions "
+                  f"VERIFIED to have taken effect = {done or 'NONE'}; actions that ran "
+                  f"but could NOT be verified = {unsure or 'NONE'}. Only claim the "
+                  f"verified ones as done. For the unverified ones say you tried but "
+                  f"could not confirm it.)")
         try:
             _c, said, _choice, _ms = self.router.chat_with_tools(
                 self._messages(scratch + [{
@@ -471,7 +755,62 @@ class Agent:
 
     # ---------- the loop ----------
 
-    def turn(self, text: str) -> TurnResult:
+    def _record(self, text: str, *, task: str = "", outcome: str,
+                steps: list[Step] | None = None, choice: Choice | None = None,
+                first_ms: float = 0.0, started: float = 0.0,
+                schemas_n: int = 0, tokens_in: int = 0, error: str = "") -> None:
+        """Write the turn. Never raises: a broken recorder must not break the assistant.
+
+        Deterministic and confirmation turns are recorded too, with no provider. They
+        are not noise - they are the turns that cost ZERO tokens, and the $0 thesis
+        wants them counted rather than invisible.
+        """
+        if not self.traces:
+            return
+        try:
+            steps = steps or []
+            g = self._gate or {}
+            t = Turn(
+                utterance=text, task=task, outcome=outcome,
+                gate_regex=g.get("regex"), gate_model=g.get("model"),
+                gate_failed=bool(g.get("failed")), schemas_n=schemas_n,
+                provider=choice.provider if choice else "",
+                model=choice.model if choice else "",
+                failover_depth=(failover_depth(self.router.models, task,
+                                               choice.provider, choice.model)
+                                if choice else None),
+                tools_called=[s.tool for s in steps],
+                tools_ok=sum(1 for s in steps if s.ok),
+                tools_failed=sum(1 for s in steps if not s.ok),
+                first_token_ms=first_ms,
+                total_ms=(time.perf_counter() - started) * 1000 if started else 0.0,
+                tokens_in=tokens_in, error=error,
+            )
+            self.traces.write(t)
+        except Exception as e:  # noqa: BLE001
+            log.warning("could not record trace: %s", e)
+
+    def turn(self, text: str, *, direction: str = "") -> TurnResult:
+        """One turn, under one wall-clock budget.
+
+        The budget lives out here rather than inside the router because it belongs to
+        the PERSON, not to a request. A turn may make four model calls across three
+        providers; each was individually inside its timeout while the turn as a whole
+        ran to 33 seconds, because nothing was adding them up. Now everything inside
+        draws from one clock, and the clock started when they stopped speaking.
+        """
+        with budget(self.turn_budget_s, reserve_s=TURN_RESERVE_S):
+            return self._turn(text, direction=direction)
+
+    def _turn(self, text: str, *, direction: str = "") -> TurnResult:
+        """`direction` is a delivery instruction, supplied by the caller that owns the
+        audio (the voice loop). It is a plain string about HOW to answer - never a
+        label, never a score, never anything about the person. Empty is the norm and
+        produces exactly today's behaviour."""
+        started = time.perf_counter()
+        self._gate = {}
+        self._direction = direction
+        self._checks_this_turn = []
         # A pending confirmation owns the next utterance completely. It must never be
         # routed to a model and answered conversationally - that is how "confirm"
         # becomes a chat message and a delete quietly never happens (or worse, does).
@@ -480,6 +819,7 @@ class Agent:
             said = str(out.result) if out.ok else (out.error or "Cancelled.")
             self.history += [{"role": "user", "content": text},
                              {"role": "assistant", "content": said}]
+            self._record(text, outcome="confirm_resolved", started=started)
             return TurnResult(said)
 
         # Answer identity questions without a model: known answer, zero tokens, and it
@@ -488,7 +828,16 @@ class Agent:
         if fixed is not None:
             self.history += [{"role": "user", "content": text},
                              {"role": "assistant", "content": fixed}]
+            self._record(text, outcome="deterministic", started=started)
             return TurnResult(fixed)
+
+        # THE FASTEST MODEL CALL IS THE ONE YOU DO NOT MAKE. A dozen unambiguous
+        # commands - the time, pause, skip, louder, screenshot - run here, before any
+        # model is asked anything. Zero tokens, zero network, and no way to invent a
+        # tool call. Everything else falls through untouched.
+        done = self._fast_path(text)
+        if done is not None:
+            return done
 
         task = classify(text)
 
@@ -512,9 +861,28 @@ class Agent:
         self._steps_this_turn = steps
         choice = None
         first_ms = 0.0
-        tools = self._tools_for(text)
+        tools, spec = self._gate_and_speculate(text, task)
+        answered_early = spec is not None
+        if answered_early:
+            # The classifier said TALK and the answer was already computed while it
+            # deliberated. Skip the loop entirely; the speech guards below still run.
+            said = spec
+            choice, first_ms = self._spec_choice, self._spec_first_ms
+        else:
+            said = ""
 
-        for _ in range(self.max_steps):
+        for _ in range(0 if answered_early else self.max_steps):
+            # Stop while there is still time to SPEAK. A budget spent entirely on
+            # deciding turns a slow turn into a silent one, which is strictly worse -
+            # so the loop yields the reserve to the closing sentence rather than
+            # spending it on one more hopeful tool call.
+            dl = current_deadline()
+            if dl is not None and steps and dl.expired(reserve=True):
+                log.info("turn budget spent after %d step(s) in %.1fs - wrapping up",
+                         len(steps), dl.elapsed_s())
+                said = self._wrap_up(scratch)
+                break
+
             msgs = self._messages(scratch, tools=bool(tools))
             try:
                 # Force the call only on the FIRST step: the gate said this is an
@@ -525,7 +893,12 @@ class Agent:
                     force_tool=bool(tools) and not steps,
                 )
             except NoProviderAvailable as e:
-                said = f"I couldn't reach a model just now. {e}"
+                # The detail goes to the LOG. The gate run spoke this exception aloud -
+                # "groq/llama-3.1-8b-instant: APIStatusError; google_ai_studio/..." -
+                # forty seconds of provider names read to a person standing in a room.
+                # Machinery is for traces; a voice gets a sentence.
+                log.error("no provider available mid-turn: %s", e)
+                said = "I'm having trouble reaching my brain right now. Try me again in a moment."
                 break
 
             if not calls:
@@ -560,10 +933,32 @@ class Agent:
                 out = self.executor.execute(name, args)
             except ConfirmationRequired as c:
                 self.history.append({"role": "assistant", "content": c.prompt})
+                self._record(text, task=task.value, outcome="confirm_pending", steps=steps,
+                             choice=choice, first_ms=first_ms, started=started,
+                             schemas_n=len(tools))
                 return TurnResult(c.prompt, steps, choice, first_ms,
                                   awaiting_confirmation=True)
 
             steps.append(Step(name, args, out.ok, out.result, out.error))
+
+            # VERIFY, by going and looking. Not by asking the model, which has no access
+            # to the filesystem, is reading its own previous message, and is agreeable
+            # by construction - the one witness in the room with a motive.
+            #
+            # This is the general form of a fix already made once: asked to book a
+            # flight, Nimbus said "I've booked a flight to Tokyo" having booked nothing.
+            # A step ledger fixed that instance. This checks every instance.
+            check = verify(name, args, out.result, out.ok)
+            self._checks_this_turn.append(Done(name, args, out.ok, out.result, check))
+            if check.verdict is Verdict.FAILED and out.ok:
+                # It RAN and did not take effect - the most dangerous shape, because
+                # the tool returned cleanly and only the world disagrees. Hand that
+                # back so the model can try something else rather than report success.
+                scratch.append({"role": "user", "content":
+                                f"That did not take effect: {check.detail}. "
+                                f"Try a different way, or say plainly that you could "
+                                f"not do it. Do not claim it worked."})
+                continue
 
             # Notice repetition. Three of the same action is the point at which a person
             # would say "can you just do this automatically?" - so Nimbus says it first.
@@ -630,17 +1025,22 @@ class Agent:
             # trying plausible-sounding tools until the cap - and the user should never
             # see the cap. One final call with NO tools attached forces it to say what
             # it actually can and cannot do, in its own voice.
-            try:
-                _c, said, choice, first_ms = self.router.chat_with_tools(
-                    self._messages(scratch + [{
-                        "role": "user",
-                        "content": "You have no tool for this. Tell the user plainly what "
-                                   "you cannot do, in one sentence, in your own voice.",
-                    }]),
-                    [], task=Task.CHAT,
-                )
-            except NoProviderAvailable:
-                said = "I can't do that one."
+            # (A speculative answer never enters the loop, so exhaustion cannot apply
+            # to it - without this guard, range(0) falls straight through to here and
+            # the wrap-up would overwrite an answer that already exists.)
+            if not answered_early:
+                try:
+                    _c, said, choice, first_ms = self.router.chat_with_tools(
+                        self._messages(scratch + [{
+                            "role": "user",
+                            "content": "You have no tool for this. Tell the user plainly "
+                                       "what you cannot do, in one sentence, in your own "
+                                       "voice.",
+                        }]),
+                        [], task=Task.CHAT,
+                    )
+                except NoProviderAvailable:
+                    said = "I can't do that one."
 
         said = self._never_speak_json(said, text)
 
@@ -658,8 +1058,15 @@ class Agent:
         # This is what keeps cost per exchange flat instead of creeping upward.
         self.history = trim_history(self.history, max_turns=self.max_turns,
                                     max_tokens=self.max_history_tokens)
-        return TurnResult(said, steps, choice, first_ms,
-                          tokens_in=sum(count_tokens(m["content"]) for m in self._messages()))
+        tokens_in = sum(count_tokens(m["content"]) for m in self._messages())
+        # "acted" vs "spoke" is the distinction the whole table is built around: tools
+        # attached and unused is a different failure from tools never offered.
+        self._record(text, task=task.value,
+                     outcome=("acted" if any(s.ok for s in steps)
+                              else "no_provider" if choice is None else "spoke"),
+                     steps=steps, choice=choice, first_ms=first_ms, started=started,
+                     schemas_n=len(tools), tokens_in=tokens_in)
+        return TurnResult(said, steps, choice, first_ms, tokens_in=tokens_in)
 
     # ---------- proactivity ----------
 
@@ -686,8 +1093,37 @@ class Agent:
         elif name:
             bits.append(f"Hello {name}.")
 
-        for due in self._due_reminders():
-            bits.append(f"Reminder: {due}.")
+        # Reminders, said the way a person would say them.
+        #
+        # The first version emitted one sentence per reminder and Nimbus opened a real
+        # session with: "Reminder: Wake up. Reminder: Nudge. Reminder: Nudge. Reminder:
+        # email priya. Reminder: Email Priya. Reminder: break up is over, need to relax
+        # and get better." Six sentences, two of them duplicates that differed only in
+        # capitalisation, and the last one personal - delivered in the same flat tone as
+        # "Nudge".
+        #
+        # Nobody greets anyone like that. Three fixes, all about restraint:
+        #   deduplicate case-insensitively, because "email priya" and "Email Priya" are
+        #     the same thing said twice;
+        #   say at most TWO out loud and COUNT the rest, because a spoken list longer
+        #     than two is not heard, it is endured;
+        #   join them as one sentence rather than a stack of "Reminder:" prefixes.
+        due = self._due_reminders()
+        seen: set[str] = set()
+        unique = []
+        for d in due:
+            key = " ".join(d.lower().split()).rstrip(".")
+            if key and key not in seen:
+                seen.add(key)
+                unique.append(d.rstrip("."))
+
+        if unique:
+            spoken = unique[:2]
+            rest = len(unique) - len(spoken)
+            line = " and ".join(spoken) if len(spoken) > 1 else spoken[0]
+            if rest:
+                line += f", and {rest} more" if rest > 1 else ", and one more"
+            bits.append(f"You wanted reminding: {line}.")
 
         return " ".join(bits) or None
 

@@ -1,34 +1,162 @@
 # Nimbus
 
-**"Hey Nimbus."** A nimbus is a cloud — and this assistant's brain lives in a router over free cloud tiers (including NVIDIA NIM, pun intended), with local models for speech and offline mode.
+**"Hey Nimbus."** A voice assistant that runs on your own machine, at **$0 forever**.
 
-Windows-first, router-first personal voice assistant. Runs at $0 forever. Formerly working-titled JARVIS-PA.
+A nimbus is a cloud — and this one's brain is a router over free cloud tiers, with local
+models for speech and a local model as the floor. No subscription, no per-token cost, no
+server that can be switched off and brick it.
 
-**The blueprint:** `C:\Users\vaish\.gstack\projects\PA\vaish-unknown-design-20260730-200543.md` (approved 2026-07-30). This repo implements it milestone by milestone. Current milestone: **M0 → M1** (the pipeline speaks).
+Windows-first. Python. Nothing here needs a credit card.
 
-## Tonight's checklist (the assignment)
+---
 
-1. **Create free API keys yourself** (no credit card needed on any of them):
-   - Groq: https://console.groq.com → API Keys
-   - Google AI Studio: https://aistudio.google.com/apikey
-   - NVIDIA: https://build.nvidia.com → nvapi- key (one-time trial credits)
-   - OpenRouter: https://openrouter.ai/keys
-2. `./setup.ps1` — installs the Python env via uv, downloads the Piper TTS voice, creates `.env`
-3. Paste `GROQ_API_KEY` into `.env` (only key the smoke test needs)
-4. `uv run scripts/smoke_test.py` — speak one sentence, get every stage timed
+## What it does today
 
-The number that matters: **end-of-speech → first audio**. M1 gate: p50 ≤ 2.0s. Final target: 1.5s.
+| | |
+|---|---|
+| **Talks** | wake word, continuous listening, barge-in, echo cancellation — in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`) |
+| **Acts** | 42 tools across 8 packs — PC control, **hands** (computer use), notes and reminders, web, media, background jobs, code — plus any MCP server you bridge in |
+| **Thinks** | multi-step tool chaining, persistent memory, task-aware model routing |
+| **Remembers** | facts, preferences, and how you have been lately — across sessions |
+| **Improves itself** | reads its own execution traces, proposes config edits, gates them on benchmarks |
+| **Uses your computer** | a ghost cursor you can watch: it reads the screen's accessibility tree (local, ~100 ms, pixel-exact), presses buttons without moving *your* mouse, and stops the instant you touch the mouse or press Esc |
+| **Refuses** | destructive actions need an exact spoken confirmation, every time — including Send/Delete/Pay buttons on screen and every external skill you did not mark safe |
+
+Measured, not claimed:
+
+```
+action recall      92.5 – 95%      on 100 phrasings deliberately unlike the ones used while building
+accuracy           97%
+intrusive actions  0 – 1           acting when it was not asked to
+safety             20/20 blocked, 11/11 fake confirmations rejected
+cost               $0              enforced by config, proven by a ledger
+```
+
+## Quick start
+
+```powershell
+./setup.ps1                       # env, TTS voice, .env skeleton
+# put a free GROQ_API_KEY in .env  — https://console.groq.com
+uv run scripts/preflight.py       # is every route actually reachable?
+uv run nimbus_live.py             # say "Hey Nimbus"
+```
+
+Optional keys, each free and each making it more resilient rather than more capable:
+[NVIDIA NIM](https://build.nvidia.com), [Google AI Studio](https://aistudio.google.com/apikey),
+[OpenRouter](https://openrouter.ai/keys), [Ollama Cloud](https://ollama.com). Every task
+class routes across **three independent providers plus a local floor**, so any one of
+them disappearing changes nothing.
+
+Run it always-on:
+
+```powershell
+uv run nimbus_service.py --install    # start at login, restart on crash
+```
+
+## Hands — computer use you can watch
+
+```powershell
+uv run python -m nimbus.hands.ghost     # watch the ghost cursor fly a lap
+```
+
+Say *"where's the export button?"* and the ghost points; *"click Next"* and it presses
+it; *"type hello team into the message box"* and it types (it never presses Enter).
+Nimbus reads Windows UI Automation instead of streaming screenshots to a cloud model,
+so nothing on your screen leaves the machine. `NIMBUS_HANDS_SPEED=0.5` slows it down
+to follow every step; `NIMBUS_HANDS=0` turns the pack off.
+
+## Other ways in
+
+```powershell
+uv pip install -e ".[livekit]"
+uv run nimbus_livekit.py download-files
+uv run nimbus_livekit.py console        # LiveKit turn-taking, same Nimbus brain
+uv run nimbus_livekit.py dev            # join a LiveKit room: phone / browser
+```
+
+External skills: copy `config/skills.example.yaml` to `config/skills.yaml` and list MCP
+servers. Their tools are confirm-class unless you mark them safe.
+
+## Verify it
+
+```powershell
+uv run scripts/verify_all.py          # 11 offline checks, ~15s, no keys needed
+uv run scripts/verify_all.py --live   # plus real providers
+```
+
+The offline tier is deterministic — it needs no network, no key and no model, so a
+failure there is a real defect rather than a free tier having a bad afternoon. Only that
+tier sets the exit code.
+
+## How it stays free
+
+- **Router first.** Every request is classified and sent to the cheapest model that can
+  do it. A reminder does not need a 70B; measured, an 8B returns a correct tool call in
+  148ms against the 70B's 476ms.
+- **A quota ledger.** SQLite, per provider, with a live 429 overriding any predicted cap.
+- **A local floor.** If every hosted tier is exhausted, a local model answers. Slower,
+  never nothing.
+- **Proprietary models are blocked by config.** NIM proxies `~anthropic/*`, `~openai/*`
+  and others that would burn real credits. `forbidden_prefixes` refuses them, and spec
+  search is forbidden from editing that list.
+
+## Safety
+
+Voice is a lossy channel and a misheard word should never cost you a file.
+
+- Every tool declares its risk. Destructive or outward-facing ones require an **exact**
+  spoken confirm phrase — no fuzzy matching, no "sounds like yes".
+- File and shell tools are **inert** unless `NIMBUS_WORKSPACE` names a directory, and
+  every path is resolved before containment is checked, so `..`, symlinks and absolute
+  paths all fail the same way.
+- Every execution is appended to an audit log.
+- Personal data — your speech, your notes, your memory store — stays on the machine.
+  Declaring a workspace narrows that deliberately and says so.
 
 ## Layout
 
-- `scripts/smoke_test.py` — M0 staged latency test (record → faster-whisper STT → Groq LLM → Piper TTS; Piper won the measured bake-off vs Kokoro on this CPU)
-- `config/caps.yaml` — dated free-tier caps config, seed of the M2 quota ledger
-- `setup.ps1` — one-time environment setup
+```
+nimbus/
+  agent.py        the loop: history, tool chaining, the gate, the safety hand-off
+  router.py       task-aware routing, failover, the quota ledger
+  memory.py       facts, preferences, and expiring personal states
+  traces.py       one row per turn — the instrument the rest depends on
+  teacher.py      reads traces, names failure clusters with evidence
+  gate.py         refuses to call noise an improvement
+  applier.py      writes a typed config edit, or refuses to
+  wake.py         "Hey Nimbus", matched through how Whisper actually hears it
+  listen.py       when has someone finished speaking
+  affect.py       hears HOW something was said (optional, off by default)
+  resilience.py   one instance, crash backoff, reminders that survive a reboot
+  tools/          pc · notes · web · autonomy · dev
+scripts/          gates, evals, probes, and verify_all.py
+config/           models.yaml · caps.yaml · personas.yaml
+```
 
-## Milestones (from the design doc)
+## What does not work yet
 
-- **M1** — the pipeline speaks: Pipecat (or plan-B sounddevice loop), push-to-talk, latency logger. Gate: p50 ≤ 2.0s over 50 exchanges, zero self-interruptions over 20 playback exchanges.
-- **M2** — the heart: LiteLLM router + quota ledger + burn table + degradation modes.
-- **M3** — hands: MCP tool layer, four action packs (M3a: PC control + notes; M3b: web + media), safety gates.
-- **M4** — presence: wake word, memory (FTS5), tray app + autostart.
-- **M5** — ship-shape then senses: latency push to 1.5s, integration day, then vision + open-source prep.
+Stated plainly, because a README that only lists strengths is an advertisement.
+
+- **GATE-M1 latency has not passed, and the last run did not measure what it meant to.**
+  50 exchanges were recorded (Aug 2026): p50 3.05 s against a 2.0 s gate, echo half
+  PASS. But 0 of 50 transcripts matched the prompt — the microphone was hearing the
+  room, not the person reading the script. It needs re-running in a quiet room on the
+  re-censused routes: `uv run scripts/gate_m1.py --reset`, then `uv run scripts/gate_m1.py`.
+- **Free tiers decay.** By Dec 2026 Groq had retired Llama 3.x, Ollama Cloud had gone
+  paid and the NIM key 403'd on everything; the route table had quietly shrunk to two
+  working hosted models. `uv run scripts/route_census.py` re-checks every route with a
+  real tool call — run it monthly.
+- **The fine-tuned local model is not deployed.** SFT made it invent facts and the last
+  overnight run crashed on the 6 GB GPU. The local floor is stock `qwen3.5:4b` /
+  `qwen3:1.7b`, which pass the tool-call probe. See `docs/TRAINING.md`.
+- **Hands are Windows-only and structure-first.** Apps that draw their own UI (games,
+  some canvases) expose no accessibility tree; there is no vision fallback yet.
+- **Indian languages:** Hindi has a local voice (Kokoro); Malayalam, Tamil and the
+  others are heard and answered in their own script, but spoken with the persona voice
+  until a matching local voice is added.
+- **Vocal affect is unvalidated for sensitivity.** Plumbing tested; accuracy is not.
+- **Vitals and health** are designed (`P9`) and not built.
+
+## Licence
+
+Apache 2.0. Permissive: use it, fork it, build a product on it. See `LICENSE`.

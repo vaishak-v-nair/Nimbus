@@ -1,0 +1,30 @@
+[package]
+name = "nimbus-hud"
+version = "0.1.0"
+description = "Nimbus HUD — always-on-top status surface"
+authors = ["Vaishak V Nair"]
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.70"
+
+[build-dependencies]
+tauri-build = { version = "1.5", features = [] }
+
+[dependencies]
+tauri = { version = "1.6", features = [ "window-set-always-on-top", "window-set-ignore-cursor-events", "window-set-position", "window-start-dragging", "window-show", "window-hide", "window-set-size", "window-close"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Real Windows acrylic blur behind the glass. Without it design D is a grey rectangle.
+window-vibrancy = "0.4"
+
+[features]
+# Tauri's own convention: the release build drops the console window.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+# A thing that sits in the tray all day should be small and start instantly.
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

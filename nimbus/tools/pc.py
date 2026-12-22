@@ -46,7 +46,11 @@ def get_time() -> str:
 
 @registry.tool(
     name="open_app", pack=PACK,
-    description="Open an application or a website by name, e.g. 'spotify', 'notepad', 'github.com'.",
+    description=("Open an app or a website. THIS is how you play something, watch "
+                 "something, or go to a site: 'play a song on YouTube' -> "
+                 "open_app('youtube.com'), 'put on Spotify' -> open_app('spotify'), "
+                 "'open my email' -> open_app('gmail.com'). Use this rather than "
+                 "searching whenever the person wants something OPENED or PLAYED."),
     parameters={
         "type": "object",
         "properties": {"name": {"type": "string", "description": "app or site to open"}},
@@ -60,6 +64,45 @@ def open_app(name: str) -> str:
     subprocess.Popen(["cmd", "/c", "start", "", target], shell=False,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return f"opened {name}"
+
+
+@registry.tool(
+    name="play_video", pack=PACK,
+    description=("Find a SPECIFIC video and actually PLAY it, not just open a site. Use "
+                 "for 'play the latest X video', 'put on a video about Y', 'play Z's "
+                 "newest upload' - anything naming WHAT to watch. Searches YouTube and "
+                 "opens the top result directly, already playing. For bare 'open "
+                 "YouTube' with no subject, use open_app instead."),
+    parameters={
+        "type": "object",
+        "properties": {"query": {"type": "string",
+                                 "description": "what to watch, e.g. 'latest Valorant video'"}},
+        "required": ["query"],
+    },
+)
+def play_video(query: str) -> str:
+    """The gap this closes was spoken aloud: 'open YouTube and play the latest
+    Valorant video' opened youtube.com and stopped - the person still had to type,
+    which is the half of the job that was the point. yt-dlp resolves the search to a
+    concrete watch URL without a browser, an API key, or scraping HTML ourselves;
+    'latest' is honoured by sorting the top results by upload date when dates are
+    given. Nothing is downloaded - we resolve, then hand the URL to the browser."""
+    from yt_dlp import YoutubeDL
+
+    with YoutubeDL({"quiet": True, "no_warnings": True, "extract_flat": True,
+                    "socket_timeout": 8}) as ydl:
+        info = ydl.extract_info(f"ytsearch5:{query}", download=False)
+    entries = [e for e in (info or {}).get("entries", []) if e and e.get("id")]
+    if not entries:
+        raise ValueError(f"no video found for {query!r}")
+    dated = [e for e in entries if e.get("upload_date")]
+    if dated and any(w in query.lower() for w in ("latest", "newest", "recent", "new ")):
+        entries = sorted(dated, key=lambda e: e["upload_date"], reverse=True)
+    best = entries[0]
+    url = f"https://www.youtube.com/watch?v={best['id']}"
+    subprocess.Popen(["cmd", "/c", "start", "", url], shell=False,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return f"playing: {best.get('title') or query}"
 
 
 @registry.tool(

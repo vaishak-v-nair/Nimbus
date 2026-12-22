@@ -1,113 +1,159 @@
-# Task-aware model routing. Companion to caps.yaml (which holds quota limits).
+# Task-aware model routing, rebuilt from a CENSUS rather than from picks.
 #
-# HOW ROUTING WORKS
-#   1. nimbus/tasks.py classifies the utterance deterministically (no LLM call).
-#   2. For that task, walk `routes` in order and take the first candidate whose
-#      provider has a key, has headroom in the ledger, and is not marked
-#      exhausted by a live 429.
-#   3. Every task ends with a local candidate, so Nimbus degrades instead of dying.
+# The previous table was a shortlist chosen by hand: 17 of NVIDIA NIM's 102 models,
+# Groq's catalog never enumerated at all, and llama-3.3-70b selected because I had heard
+# of it. scripts/model_census.py now enumerates every model every key can reach and
+# tests it, which is the difference between routing and guessing.
 #
-# EVERY MODEL ID BELOW WAS MEASURED, NOT READ IN A DOC (2026-07-31, this account).
-# NVIDIA NIM lists 102 models; a listing is not a promise. Measured on this key:
-#   404 (listed, not served) : moonshotai/kimi-k2.6, mistralai/codestral-22b,
-#                              deepseek-ai/deepseek-coder-6.7b, meta/codellama-70b
-#   TIMEOUT (>25s, unusable) : meta/llama-3.3-70b-instruct (180s!), minimaxai/minimax-m3,
-#                              openai/gpt-oss-120b
-# Re-verify with: uv run scripts/probe_latency.py
-as_of: 2026-07-31
+# CENSUS 2026-08-01: 411 models offered across 5 providers, 38-59 actually reachable
+# (the spread is real - free tiers rate-limit between runs). Verified TOOL-CALLING, by
+# measured speed:
+#
+#   148 ms  groq/llama-3.1-8b-instant                  <- 3x faster than the 70B
+#   476 ms  groq/llama-3.3-70b-versatile
+#   560 ms  nvidia/poolside/laguna-xs-2.1
+#   714 ms  openrouter/openrouter/free
+#   1,247 ms nvidia/nemotron-nano-12b-v2-vl
+#   1,318 ms openrouter/inclusionai/ling-3.0-flash:free
+#   1,469 ms nvidia/nemotron-3-nano-omni-30b-a3b-reasoning   <- reasoning + tools
+#   1,506 ms nvidia/llama-3.3-nemotron-super-49b-v1
+#   1,948 ms meta/llama-3.2-90b-vision-instruct
+#   3,969 ms openrouter/openai/gpt-oss-20b:free
+#
+# Two findings worth keeping:
+#   - OpenRouter offers 322 models and was never enumerated. An entire provider was
+#     sitting unused because I assumed rather than checked.
+#   - A COMMAND does not need a 70B. It needs a correct tool call, fast, and the 8B
+#     does it in a third of the time. Size was standing in for capability.
+as_of: 2026-12-19
 
-# Measured round-trip for a 40-token reply (not first-token; streaming is faster):
-#   495 ms  nvidia/nemotron-3-nano-30b-a3b        * leaks chain-of-thought, see note
-#   1,000 ms nvidia/nemotron-3-super-120b-a12b
-#   1,428 ms nvidia/nemotron-3-ultra-550b-a55b     <- 550B params, free, 1.4s
-#   1,575 ms meta/llama-3.1-8b-instruct
-#   1,784 ms nvidia/llama-3.3-nemotron-super-49b-v1.5
-#   1,926 ms openai/gpt-oss-20b
-#   2,399 ms nvidia/llama-3.3-nemotron-super-49b-v1
-#   3,957 ms meta/llama-3.1-70b-instruct
-#   5,672 ms deepseek-ai/deepseek-v4-flash
-#   9,335 ms deepseek-ai/deepseek-v4-pro          <- too slow for a voice loop
-#
-# NOTE on nemotron-3-nano-30b-a3b: fastest of the lot, but it emitted its own
-# reasoning ("The user asks: ...") into the reply. Nimbus SPEAKS these strings, so
-# it is kept out of any route whose output goes straight to TTS until we strip
-# chain-of-thought. Speed is worthless if the assistant narrates its own thinking.
-
-# NEVER route to NIM ids beginning with "~" (~anthropic/claude-*, ~openai/gpt-*,
-# ~google/gemini-*, ~x-ai/grok-*). Those are proprietary third-party models proxied
-# through NIM, not NVIDIA's open weights. They are the most likely thing in the
-# catalog to consume paid credits, and $0-forever is a hard constraint (premise 2).
-forbidden_prefixes: ["~"]
+forbidden_prefixes: ["~"]      # proprietary models proxied through NIM: never, $0 rule
 
 tiers:
+  # `anthropic` is listed FIRST in deep on purpose, and costs nothing by default:
+  # Router.key_for returns None for a paid provider unless NIMBUS_ALLOW_PAID=1, so
+  # without that switch it is skipped exactly like a provider with no key. Turning it
+  # on raises the ceiling for reasoning and code; turning it off restores $0 exactly.
   fast:   [groq]
-  deep:   [nvidia_nim, google_ai_studio, openrouter, mistral]
+  deep:   [anthropic, nvidia_nim, ollama_cloud, openrouter, google_ai_studio, mistral]
   local:  [ollama_local]
 
+# RE-CENSUSED 2026-08-08, after "it is still a dumb model with zero sense". The
+# complaint was correct and the cause was measurable: chat was served by llama-3.3-70b
+# (late 2024) while the same keys reached Gemini 3.5 (Google), gpt-oss-120b (OpenAI's
+# open frontier model, tool call in 437ms ON GROQ), and nemotron-3-ultra-550b (NVIDIA)
+# - all free, all sitting unrouted. The Google key had NEVER served a turn: its
+# base_url lacked the /v1beta/openai path, so every call 404'd and the failover
+# quietly ate it. An entire frontier lab was one URL path away.
+#
+# Probed 2026-08-08 with real tool calls (chat / tool):
+#    673 /   692 ms  google/gemini-3.5-flash-lite        TOOL OK  <- smart AND fast
+#   1278 /   437 ms  groq/gpt-oss-120b                   TOOL OK  <- OpenAI brain, Groq speed
+#   2522 /  1169 ms  google/gemini-3.5-flash             TOOL OK
+#   1385 /  3957 ms  nvidia_nim/nemotron-3-ultra-550b    TOOL OK  <- 550B, free
+#   1538 /  8922 ms  openrouter/nemotron-3-ultra:free    TOOL OK  (slow leg, keep last)
+#      dead: every Kimi serving (403 subscription on Ollama Cloud, 404 on NIM),
+#      glm-5.2 / step-3.7 / deepseek-v4 on NIM (timeouts), all Ollama Cloud
+#      frontier models (paywalled). $0 is a hard premise: a route that needs a
+#      card is not a route, however good the model behind it.
 routes:
-  # Quick conversation. Speed is the product; Groq measured 281-289ms to first
-  # token, which nothing on NIM matches. NIM entry is the keep-alive if Groq dries.
+  # RE-CENSUSED 2026-12-19 by scripts/route_census.py - a real tool call per candidate.
+  # August's table had decayed to TWO working hosted routes: Groq retired Llama 3.x,
+  # Ollama Cloud went paid (402), and the NIM key 403s on every model. Only routes
+  # that returned a tool call today are listed. Measured (cold, tool call):
+  #   1270 ms groq/openai/gpt-oss-120b         1536 ms groq/openai/gpt-oss-20b
+  #   1825 ms google/gemini-3.5-flash-lite     1959 ms google/gemini-flash-lite-latest
+  #   2025 ms openrouter/scaledown/toolcall-fast:free
+  #   2038 ms openrouter/nvidia/nemotron-3.5-lightning:free
+  #   3626 ms openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
+  #   local warm, thinking off:  qwen3:1.7b ~1.9s   qwen3.5:4b ~0.9-4.7s (GPU shared)
+  # Every class keeps THREE independent providers plus the local floor.
+
+  # The action gate's judge: four output tokens, ACTION or TALK.
+  gate:
+    - {provider: groq,             model: openai/gpt-oss-20b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: ollama_local,     model: "qwen3:1.7b"}
+
+  # Open weights first, everywhere: gpt-oss (Apache-2.0) and Nemotron (open) lead, and
+  # Gemini - closed - is the fallback. gpt-oss-120b was also the fastest route in the
+  # 2026-12-19 census (1.27 s vs 1.83 s), and Gemini dropped out of tool-result turns.
   chat:
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: meta/llama-3.1-8b-instruct}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: google_ai_studio, model: gemini-flash-lite-latest}
+    - {provider: ollama_local,     model: "qwen3.5:4b"}
 
-  # Tool/function calling: PC control, reminders, media. Correctness of the call
-  # beats eloquence - a malformed call is a failed action. Nemotron is here
-  # specifically for its OpenAI-format tool calling; v1.5 is the faster revision.
   command:
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: nvidia/llama-3.3-nemotron-super-49b-v1.5}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: groq,             model: openai/gpt-oss-20b}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: openrouter,       model: "scaledown/toolcall-fast:free"}
+    - {provider: ollama_local,     model: "qwen3:1.7b"}
 
-  # Planning, comparison, multi-step analysis. THIS is why the deep tier exists:
-  # a 550B model answering in 1.4s, free. Routed here even when Groq has headroom,
-  # because that is what "switch on the task" means. Deep tier budget is 2.5s.
   reason:
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-ultra-550b-a55b}
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: anthropic,        model: claude-sonnet-5}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: openrouter,       model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: ollama_local,     model: "qwen3.5:4b"}
 
-  # Code. Every dedicated coder model on NIM 404s on this account (codestral,
-  # deepseek-coder, codellama all listed but not served), so this uses the
-  # strongest general models instead. Revisit if NIM starts serving them.
   code:
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
-    - {provider: nvidia_nim,   model: openai/gpt-oss-20b}
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: anthropic,        model: claude-sonnet-5}
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: openrouter,       model: "nvidia/nemotron-3-ultra-550b-a55b:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: ollama_local,     model: "qwen3.5:4b"}
 
-  # Long input, short output. Needs context window, not brilliance - so keep the
-  # fast tier and save scarce deep-tier requests for work that needs thinking.
   summarize:
-    - {provider: groq,         model: llama-3.3-70b-versatile}
-    - {provider: nvidia_nim,   model: nvidia/nemotron-3-super-120b-a12b}
-    - {provider: ollama_local, model: qwen2.5:3b}
+    - {provider: groq,             model: openai/gpt-oss-20b}
+    - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: ollama_local,     model: "qwen3.5:4b"}
 
-# Hard ceilings per tier. A voice assistant must never hang: meta/llama-3.3-70b
-# on NIM read-timed out at 180s, and the OpenAI client's default is 600s. Anything
-# slower than these is treated as a failure and the router moves to the next
-# candidate, which is strictly better than silence.
-# MEASURED 2026-07-31, and the variance is the point. Repeated SHORT prompts:
-#   nemotron-3-ultra-550b : 1,004 / 1,060 / 1,336 ms, 1 outright failure in 4
-#   nemotron-3-super-120b : 503 / 546 / 574 ms
-# But a genuinely hard prompt ("compare renting vs buying a GPU") took 16,637 ms
-# to FIRST TOKEN on the 550B. These are reasoning models: they think before they
-# speak, and thinking time scales with the question. For a voice assistant that
-# is silence, which is the one thing it cannot do.
-# So deep is capped at 10s: past that, fail over to a faster candidate rather
-# than let the user sit in silence. Answer quality is worth waiting for; a dead
-# microphone is not.
+# Every task class now has candidates on THREE independent providers plus a local floor.
+# That is standing risk R5 answered with configuration: if Groq changes its free terms
+# tomorrow, nothing stops - it fails over to OpenRouter, then Gemini, then the local
+# open model (qwen3.5:4b; the 9B was tested and is slower on a 6 GB GPU for no gain).
+#
+# THE COLD-START TRAP, worth stating because it is counter-intuitive and it bit us.
+# Ollama Cloud unloads idle models exactly like the local daemon does. A first call
+# measured 17,773ms on one machine while the median of five consecutive calls was 772ms.
+# A failover leg is by definition the leg that is almost never used, so it is almost
+# always cold - meaning these entries will pay the 17s precisely when they are finally
+# needed, which is the worst possible moment. They are still worth having (17s beats no
+# answer) but they are ranked below providers that stay warm, and nothing that can be a
+# primary route should live on a provider that unloads.
+#
+# Corollary: measure route order from the MEDIAN of several calls. Ordering off single
+# samples put a 503-dead model at the head of the code route and made a 772ms model look
+# like an 18-second one. preflight.py --repeat exists because of this.
+# INACTIVITY timeouts - "is this connection stuck?". httpx applies these per socket
+# read, so they catch a dead provider and nothing else. A stream that keeps dribbling
+# never trips them, which is how a fast-tier turn reached 33.4s under fast: 8.
 timeouts_s:
   fast:  8
-  deep:  10
+  deep:  12
   local: 30
 
-# End-of-speech -> first-audio budget, PER TIER. A deep-tier answer is allowed to
-# be slower because the user asked something worth thinking about; judging a 550B
-# reasoning answer against the chat budget would fail a system that is behaving
-# exactly as designed. Fast tier: 2.0s is the M1 interim gate, 1.5s the final target.
+# DEADLINES - "is this still worth waiting for?". Wall-clock, enforced per turn by
+# nimbus/deadline.py, and the only one of the two numbers with a human in it.
+# Past the deadline Nimbus stops reading and speaks what it has: a short answer now
+# beats a better one after the person has repeated themselves.
+deadlines_s:
+  fast:    5
+  deep:    7
+  local:   9
+  default: 6
+
+# The whole turn, including every tool call, retry and failover step. Set from the
+# measured floor, not from taste: first token lands in 0.3-1.0s and a useful spoken
+# reply is 1-2 sentences, so a turn that has burned twelve seconds is not about to
+# recover - it is looping, and the person deserves an answer over a better answer.
+turn_budget_s: 12
+
 latency_targets_s:
   fast:  2.0
   deep:  2.5

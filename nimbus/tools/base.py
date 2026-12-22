@@ -126,7 +126,10 @@ class ToolRegistry:
         if tool is None:
             raise KeyError(f"unknown tool: {name}")
         sig = inspect.signature(tool.handler)
-        accepted = {k: v for k, v in args.items() if k in sig.parameters}
+        if any(p.kind is p.VAR_KEYWORD for p in sig.parameters.values()):
+            accepted = dict(args)       # bridged skills declare their schema remotely
+        else:
+            accepted = {k: v for k, v in args.items() if k in sig.parameters}
         return tool.handler(**accepted)
 
 

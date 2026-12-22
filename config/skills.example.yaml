@@ -1,0 +1,17 @@
+# Copy to config/skills.yaml to give Nimbus external MCP skills.
+#
+# Every tool a server offers becomes a Nimbus tool named <server>__<tool>.
+# It is CONFIRM class - it needs the spoken confirm phrase - unless you list it under
+# `safe:`. A server's own "read only" hints are not trusted; only this list is.
+#
+# servers:
+#   notes:
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-filesystem", "E:/Notes"]
+#     safe: [read_text_file, list_directory, search_files]
+#   github:
+#     command: npx
+#     args: ["-y", "@modelcontextprotocol/server-github"]
+#     env: {GITHUB_PERSONAL_ACCESS_TOKEN: "..."}
+#     safe: [search_repositories, get_file_contents]
+servers: {}

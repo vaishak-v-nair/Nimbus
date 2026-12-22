@@ -22,3 +22,40 @@ recordings/
 # Obsidian vault: private session history and design memory.
 # Lives inside the repo for convenience; must NEVER publish when Nimbus goes open source.
 Nimbus Intelligence/
+
+# Local databases. traces.db stores the user's actual UTTERANCES verbatim - Class L
+# data under the design doc, and the single most personal thing this project holds.
+# ledger.db and memory.db are the same category. They stay on the machine that made
+# them: not in git, not in the vault, and never in a prompt sent to a hosted model.
+data/
+*.db
+
+
+# Third-party code cloned for review. Never ours, never committed.
+quarantine/
+
+
+# Tauri build output and node deps for the HUD window
+hud/src-tauri/target/
+hud/node_modules/
+
+.gstack/
+
+brain/*
+!brain/README.md
+
+voices/clones/*
+!voices/clones/README.md
+data/nimbus_dataset/dpo_cloud.jsonl
+data/nimbus_dataset/ingested_staging.jsonl
+data/nimbus_dataset/dpo_unified.jsonl
+data/nimbus_dataset/dpo_unified_cloud.jsonl
+data/nimbus_dataset/sft_ingested_staging.jsonl
+data/nimbus_dataset/sft_unified.jsonl
+data/nimbus_dataset/sft_subset.jsonl
+data/nimbus_dataset/dpo_subset.jsonl
+data/nimbus_dataset/TRAINING_STATUS.txt
+data/training_logs/
+data/nimbus_dataset/sft_adapter/
+data/nimbus_dataset/dpo_adapter/
+VERDICT.txt

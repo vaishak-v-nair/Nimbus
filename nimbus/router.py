@@ -18,18 +18,24 @@ Groq, NVIDIA NIM, OpenRouter, Mistral and local Ollama alike.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import httpx
 import yaml
 from dotenv import load_dotenv
 
 from .compress import compress_messages, count_tokens
+from .deadline import clip_to_sentence
+from .deadline import current as current_deadline
 from .ledger import Ledger
 from .tasks import Task, classify
+
+log = logging.getLogger("nimbus.router")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,8 +47,15 @@ KEY_VARS = {
     "google_ai_studio": "GOOGLE_AI_STUDIO_KEY",
     "openrouter": "OPENROUTER_KEY",
     "mistral": "MISTRAL_API_KEY",
-    "ollama_local": None,  # local server, no key
+    "ollama_local": None,      # local server, no key
+    "ollama_cloud": "OLLAMA_API_KEY",   # the HOSTED service - different thing, needs one
+    "anthropic": "ANTHROPIC_API_KEY",   # paid; also needs NIMBUS_ALLOW_PAID=1
 }
+
+# Providers that cost real money. A key alone is not consent: someone may have an
+# Anthropic key in .env for a different project entirely, and a voice assistant that
+# starts billing it because it happened to be there is a bug, not a feature.
+PAID_PROVIDERS = {"anthropic"}
 
 
 class NoProviderAvailable(RuntimeError):
@@ -65,6 +78,7 @@ class Answer:
     first_token_ms: float
     total_ms: float
     attempts: list[str]
+    cut_short: bool = False   # the deadline fired; this is a partial answer
 
 
 class Router:
@@ -82,13 +96,105 @@ class Router:
     # ---------- provider plumbing ----------
 
     def key_for(self, provider: str) -> str | None:
-        var = KEY_VARS.get(provider)
+        # `.get()` returns None both for "keyless by design" and "provider I forgot to
+        # list", and those must not mean the same thing - the second one would report a
+        # provider as available and then send requests with no credentials. Membership
+        # is checked first so only a DECLARED None means keyless.
+        if provider not in KEY_VARS:
+            log.warning("provider %s is not in KEY_VARS - treating as unavailable", provider)
+            return None
+        # A paid provider needs BOTH a key and an explicit switch. Without the switch
+        # it is invisible to the router, exactly as if no key existed - which is the
+        # behaviour that keeps $0-forever true by default rather than by discipline.
+        if provider in PAID_PROVIDERS and os.environ.get("NIMBUS_ALLOW_PAID") != "1":
+            return None
+        var = KEY_VARS[provider]
         if var is None:
-            return "local"  # ollama needs no key; sentinel keeps the checks uniform
+            return "local"  # local ollama needs no key; sentinel keeps the checks uniform
         return os.environ.get(var) or None
 
     def available(self, provider: str) -> bool:
         return self.key_for(provider) is not None
+
+    def warm_local(self) -> None:
+        """Pin the local model in VRAM so it is never cold on the critical path.
+
+        Ollama unloads a model after five idle minutes. Measured on this machine:
+        a warm classifier call is ~3s, a cold one is 17,113ms - and the classifier
+        runs on EVERY turn, before Nimbus decides whether to act. So any conversation
+        with a five-minute gap in it, which is to say any real conversation, pays
+        seventeen seconds of silence for the privilege of asking what time it is.
+
+        keep_alive=-1 holds it resident. This is a startup step rather than a note in
+        a README because the last thing that depended on someone remembering to run a
+        command by hand was the local model itself, and it was missing for days.
+
+        Fire-and-forget: it runs in a thread and swallows its errors. A warm-up that
+        can delay or break startup is worse than a cold model.
+        """
+        import threading
+
+        def _serve_if_down(base: str) -> None:
+            """Start the Ollama service if nothing is listening.
+
+            The local floor has now failed twice for two different reasons - once the
+            model was never pulled, once the service simply was not running - and both
+            times it took a debugging session to notice, because the failure is silent
+            and the classifier degrades quietly. A floor that depends on someone having
+            remembered to start an app is not a floor.
+
+            Only ever starts a service the user already installed, and only when the
+            port is dead. If it is not installed this fails and we carry on hosted.
+            """
+            import shutil
+            import subprocess
+
+            root = base.rstrip("/").removesuffix("/v1")
+            try:
+                httpx.get(root + "/api/tags", timeout=3)
+                return                                    # already up, nothing to do
+            except Exception:  # noqa: BLE001
+                pass
+            exe = shutil.which("ollama")
+            if not exe:
+                log.warning("ollama is not on PATH - no local floor this session")
+                return
+            log.warning("ollama service is down; starting it")
+            try:
+                subprocess.Popen([exe, "serve"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            except Exception as e:  # noqa: BLE001
+                log.warning("could not start ollama: %s", e)
+                return
+            for _ in range(15):                           # up to ~30s, it is a cold service
+                time.sleep(2)
+                try:
+                    httpx.get(root + "/api/tags", timeout=3)
+                    log.warning("ollama service is up")
+                    return
+                except Exception:  # noqa: BLE001
+                    continue
+            log.warning("ollama did not come up in 30s")
+
+        def _pin() -> None:
+            for provider in self.models.get("tiers", {}).get("local", []):
+                model = self.caps["providers"][provider].get("pinned_model")
+                base = self.caps["providers"][provider]["base_url"]
+                if not model:
+                    continue
+                _serve_if_down(base)
+                try:
+                    # The native /api/chat endpoint, not the OpenAI-compatible one:
+                    # keep_alive is an Ollama concept and the compatible layer drops it.
+                    httpx.post(base.rstrip("/").removesuffix("/v1") + "/api/chat",
+                               json={"model": model, "keep_alive": -1, "stream": False,
+                                     "messages": [{"role": "user", "content": "hi"}],
+                                     "options": {"num_predict": 1}},
+                               timeout=120)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("could not pin %s/%s: %s", provider, model, e)
+
+        threading.Thread(target=_pin, daemon=True).start()
 
     def _forbidden(self, model: str) -> bool:
         """Block proprietary models proxied through a free provider. NIM's catalog
@@ -106,8 +212,32 @@ class Router:
         """A voice assistant must never hang. meta/llama-3.3-70b on NIM read-timed
         out at 180s and the OpenAI client's default is 600s - either would mean
         Nimbus silently freezing mid-conversation. Past the ceiling we treat it as
-        a failure and move to the next candidate, which is always better than silence."""
+        a failure and move to the next candidate, which is always better than silence.
+
+        NOTE: this is an INACTIVITY timeout, not a deadline. httpx applies it per
+        socket read, so a stream that keeps trickling never trips it however long it
+        runs. That is not a hypothetical - see deadline_for()."""
         return float(self.models.get("timeouts_s", {}).get(self.tier_of(provider), 15))
+
+    def deadline_for(self, provider: str) -> float:
+        """The wall-clock budget for a whole answer. This is the guard that was
+        missing, and its absence is measurable in traces.db:
+
+            fast-tier turn, timeouts_s.fast = 8      first token   407ms
+                                                      total       33406ms
+
+        Thirty-three seconds under an eight-second timeout, because every individual
+        chunk arrived inside the read window - the connection never stalled long
+        enough to fail, it just dribbled. Nothing was broken, so nothing fired, and
+        Nimbus stood there talking for half a minute.
+
+        A speaking assistant has a budget an API client does not: a partial sentence
+        at four seconds beats a perfect paragraph at thirty-three, because by then
+        the person has repeated themselves or walked off. So the deadline STOPS
+        READING and speaks what it has. It never fails over - a second provider
+        would only spend the budget twice."""
+        cfg = self.models.get("deadlines_s", {})
+        return float(cfg.get(self.tier_of(provider), cfg.get("default", 6.0)))
 
     def _client(self, provider: str):
         """One client per provider, reused. A fresh client means a fresh TLS
@@ -124,6 +254,58 @@ class Router:
             )
         return self._clients[provider]
 
+    def _timed_client(self, provider: str):
+        """The shared client, narrowed to whatever the turn has left.
+
+        with_options() reuses the connection pool, so this keeps the ~1.7s TLS saving
+        that made _client a cache in the first place - it only changes the clock. The
+        point is that the LAST call in a turn cannot be given the same generous
+        allowance as the first: by then most of the person's patience is already spent.
+        """
+        want = self.timeout_for(provider)
+        dl = current_deadline()
+        if dl is None:
+            return self._client(provider)
+        return self._client(provider).with_options(timeout=dl.slice_for(want))
+
+    def _bounded(self, fn, provider: str):
+        """Run one blocking SDK call under a WALL clock, not a read clock.
+
+        httpx's timeout is per socket read; a chunked response resets it forever, and
+        that is not theory - a "fast" non-streamed call ran 16.7s under a 12s budget
+        tonight, and a streamed one ran 33s under 8 last week. Same bug, two coats.
+        Streaming calls are cut inside their chunk loop; non-streamed calls have no
+        loop, so the bound goes around the whole call: a worker thread we stop
+        waiting for. The thread itself dies with its connection - what matters is
+        that the PERSON is no longer attached to it.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import TimeoutError as FutTimeout
+
+        dl = current_deadline()
+        if dl is None:
+            return fn()
+        wall = dl.slice_for(self.timeout_for(provider)) + 0.5   # grace for teardown
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(fn).result(timeout=wall)
+        except FutTimeout:
+            raise TimeoutError(f"{provider}: exceeded {wall:.1f}s wall clock") from None
+        finally:
+            pool.shutdown(wait=False)
+
+    def extras(self, provider: str) -> dict[str, Any]:
+        """Per-provider request fields from caps.yaml `request_extras`.
+
+        Exists because of one measured failure (2026-12-19): Qwen3.5 on Ollama's
+        OpenAI endpoint THINKS by default - 33s and an EMPTY reply inside max_tokens,
+        so the local floor answered nothing at all. `reasoning_effort: none` took the
+        same call to 0.9s with a real answer. Provider quirks belong in config, next to
+        the provider, not as if-statements scattered through the call sites.
+        """
+        extra = self.caps["providers"].get(provider, {}).get("request_extras")
+        return dict(extra) if isinstance(extra, dict) else {}
+
     def _caps_for(self, provider: str) -> dict | None:
         caps = self.caps["providers"].get(provider, {}).get("caps")
         return caps if isinstance(caps, dict) else None
@@ -132,6 +314,35 @@ class Router:
 
     def candidates(self, task: Task) -> Iterable[dict]:
         return self.models["routes"].get(task.value, [])
+
+    def eligible(self, task: Task, attempts: list[str]) -> Iterable[Choice]:
+        """Yield the models worth trying, and RECORD why each of the others was not.
+
+        The skip conditions used to be duplicated byte-for-byte in two methods, and
+        both `continue`d in silence. So when everything failed the error named only the
+        models that were actually tried - "no provider served tools for task=chat:
+        groq/llama-3.1-8b-instant" - while three other candidates had been passed over
+        for reasons nobody could see. GATE-M2 found it by pulling a key and getting an
+        error that described one attempt out of four.
+
+        A router that cannot say why it declined to use something is unfixable the day
+        it stops working, which is exactly the day the $0 thesis depends on it.
+        """
+        for cand in self.candidates(task):
+            provider, model = cand["provider"], cand["model"]
+            if self._forbidden(model):
+                attempts.append(f"{provider}/{model}: forbidden")
+                continue
+            if not self.available(provider):
+                attempts.append(f"{provider}/{model}: no key")
+                continue
+            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
+                why = "exhausted" if self.ledger.is_exhausted(provider, model) else "over cap"
+                attempts.append(f"{provider}/{model}: {why}")
+                continue
+            yield Choice(provider, model, task,
+                         self.caps["providers"][provider]["base_url"],
+                         f"task={task.value}")
 
     def choose(self, text: str, *, task: Task | None = None) -> Choice:
         """Pick the best eligible brain for this utterance. Never calls an LLM."""
@@ -160,10 +371,41 @@ class Router:
 
     # ---------- calling ----------
 
+    def _budget_allows(self, attempts: list[str], provider: str, model: str) -> bool:
+        """Should we spend what is left on ANOTHER provider?
+
+        Failover is not free, and its cost is paid by someone standing there waiting.
+        A turn that has already spent its budget on two dead providers should answer
+        badly rather than keep the person waiting for an answer that might be good -
+        so the ladder stops here and the caller degrades. Unbudgeted callers (evals,
+        spec search, batch) are never cut off: nobody is waiting on those.
+        """
+        dl = current_deadline()
+        if dl is None or dl.worth_another_provider():
+            return True
+        attempts.append(f"{provider}/{model}: skipped, out of time")
+        log.info("deadline: not failing over to %s/%s, %.1fs left",
+                 provider, model, dl.remaining_s())
+        return False
+
     def ask(self, text: str, *, system: str | None = None, task: Task | None = None,
             max_tokens: int = 200, stream: bool = True) -> Answer:
         """Route, call, and fail over. Returns the first answer that works."""
-        task = task or classify(text)
+        messages = ([{"role": "system", "content": system}] if system else []) + \
+                   [{"role": "user", "content": text}]
+        return self.answer(messages, task=task or classify(text),
+                           max_tokens=max_tokens, stream=stream)
+
+    def answer(self, messages: list[dict], *, task: Task, max_tokens: int = 200,
+               stream: bool = True) -> Answer:
+        """ask() for a full message list - and STREAMED, which is the safety property.
+
+        A non-streamed call is a deadline blind spot: one blocking SDK call with no
+        loop inside it to check the clock, bounded only by httpx's per-read timeout,
+        which a chunked response resets indefinitely. Measured tonight: a 16.7-second
+        "fast" call under a 12-second budget, invisible until it returned. Streaming
+        turns that one opaque wait into a chunk loop the deadline can actually cut.
+        """
         attempts: list[str] = []
         last_error: Exception | None = None
 
@@ -175,11 +417,13 @@ class Router:
             if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
                 attempts.append(f"{provider}/{model}: no headroom")
                 continue
+            if not self._budget_allows(attempts, provider, model):
+                break
 
             choice = Choice(provider, model, task,
                             self.caps["providers"][provider]["base_url"], f"task={task.value}")
             try:
-                return self._call(choice, text, system, max_tokens, stream, attempts)
+                return self._call(choice, messages, max_tokens, stream, attempts)
             except Exception as e:  # noqa: BLE001 - any provider failure means try the next one
                 last_error = e
                 status = getattr(getattr(e, "response", None), "status_code", None)
@@ -190,7 +434,7 @@ class Router:
                                                reason=f"HTTP {status}")
                     attempts.append(f"{provider}/{model}: {status} exhausted")
                 else:
-                    attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                    attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"all candidates failed for task={task.value}: {'; '.join(attempts)}"
@@ -213,14 +457,10 @@ class Router:
         if comp.saved > 0:
             self.tokens_saved += comp.saved
 
-        for cand in self.candidates(task):
-            provider, model = cand["provider"], cand["model"]
-            if self._forbidden(model) or not self.available(provider):
-                continue
-            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
-                continue
-            choice = Choice(provider, model, task,
-                            self.caps["providers"][provider]["base_url"], f"task={task.value}")
+        for choice in self.eligible(task, attempts):
+            provider, model = choice.provider, choice.model
+            if not self._budget_allows(attempts, provider, model):
+                break
             try:
                 t0 = time.perf_counter()
                 kw: dict[str, Any] = {}
@@ -232,10 +472,11 @@ class Router:
                 # Precision earned by the gate is spent here on recall.
                 if force_tool or self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._client(provider).chat.completions.create(
-                    model=model, messages=messages, tools=tools,
-                    max_tokens=max_tokens, **kw,
-                )
+                r = self._bounded(
+                    lambda: self._timed_client(provider).chat.completions.create(
+                        model=model, messages=messages, tools=tools,
+                        max_tokens=max_tokens, **kw, **self.extras(provider),
+                    ), provider)
                 ms = (time.perf_counter() - t0) * 1000
                 msg = r.choices[0].message
                 self.ledger.record(provider, model, task=task.value, ok=True,
@@ -248,7 +489,7 @@ class Router:
                 if status in (429, 402):
                     self.ledger.mark_exhausted(provider, model, retry_after_s=_retry_after(e),
                                                reason=f"HTTP {status}")
-                attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"
@@ -266,14 +507,8 @@ class Router:
         attempts: list[str] = []
         last_error: Exception | None = None
 
-        for cand in self.candidates(task):
-            provider, model = cand["provider"], cand["model"]
-            if self._forbidden(model) or not self.available(provider):
-                continue
-            if not self.ledger.has_headroom(provider, model, self._caps_for(provider)):
-                continue
-            choice = Choice(provider, model, task,
-                            self.caps["providers"][provider]["base_url"], f"task={task.value}")
+        for choice in self.eligible(task, attempts):
+            provider, model = choice.provider, choice.model
             try:
                 t0 = time.perf_counter()
                 kw: dict[str, Any] = {}
@@ -284,12 +519,13 @@ class Router:
                 # that forcing a call would make them invent one for pure chat.
                 if self.tier_of(provider) == "local":
                     kw["tool_choice"] = "required"
-                r = self._client(provider).chat.completions.create(
-                    model=model,
-                    messages=([{"role": "system", "content": system}] if system else [])
-                    + [{"role": "user", "content": text}],
-                    tools=tools, max_tokens=max_tokens, **kw,
-                )
+                r = self._bounded(
+                    lambda: self._timed_client(provider).chat.completions.create(
+                        model=model,
+                        messages=([{"role": "system", "content": system}] if system else [])
+                        + [{"role": "user", "content": text}],
+                        tools=tools, max_tokens=max_tokens, **kw, **self.extras(provider),
+                    ), provider)
                 msg = r.choices[0].message
                 self.ledger.record(provider, model, task=task.value, ok=True, status=200,
                                    latency_ms=(time.perf_counter() - t0) * 1000)
@@ -301,17 +537,14 @@ class Router:
                 if status in (429, 402):
                     self.ledger.mark_exhausted(provider, model, retry_after_s=_retry_after(e),
                                                reason=f"HTTP {status}")
-                attempts.append(f"{provider}/{model}: {type(e).__name__}")
+                attempts.append(f"{provider}/{model}: {type(e).__name__}"); log.debug("%s/%s failed: %s", provider, model, str(e)[:400])
 
         raise NoProviderAvailable(
             f"no provider served tools for task={task.value}: {'; '.join(attempts)}"
         ) from last_error
 
-    def _call(self, choice: Choice, text: str, system: str | None,
+    def _call(self, choice: Choice, messages: list[dict],
               max_tokens: int, stream: bool, attempts: list[str]) -> Answer:
-        messages = ([{"role": "system", "content": system}] if system else []) + \
-                   [{"role": "user", "content": text}]
-
         # Compress before sending. A no-op on short utterances by design - the saving
         # on 6 tokens is a rounding error and the risk of changing what the user meant
         # is not. It earns its place on the summarize class, where pasted text arrives.
@@ -319,24 +552,57 @@ class Router:
         if comp.saved > 0:
             self.tokens_saved += comp.saved
             attempts.append(f"compressed {comp.tokens_before}->{comp.tokens_after} tok")
-        client = self._client(choice.provider)
 
         t0 = time.perf_counter()
         first_ms = 0.0
         parts: list[str] = []
+        cut = False
+
+        dl = current_deadline()
+        want = self.deadline_for(choice.provider)
+        client = self._timed_client(choice.provider)
 
         if stream:
-            for chunk in client.chat.completions.create(
-                model=choice.model, messages=messages, max_tokens=max_tokens, stream=True
-            ):
-                delta = chunk.choices[0].delta.content or ""
-                if delta and not first_ms:
-                    first_ms = (time.perf_counter() - t0) * 1000
-                parts.append(delta)
+            # The loop that was unbounded. Every chunk arrived inside the read window,
+            # so httpx never complained, and the turn ran to 33s under an 8s timeout.
+            # Now each chunk is also a chance to ask whether this is still worth
+            # waiting for.
+            s = client.chat.completions.create(
+                model=choice.model, messages=messages, max_tokens=max_tokens, stream=True,
+                **self.extras(choice.provider),
+            )
+            try:
+                for chunk in s:
+                    delta = chunk.choices[0].delta.content or ""
+                    if delta and not first_ms:
+                        first_ms = (time.perf_counter() - t0) * 1000
+                    parts.append(delta)
+                    over = (dl.expired() if dl
+                            else (time.perf_counter() - t0) > want)
+                    if over and parts:
+                        cut = True
+                        break
+            finally:
+                # Stop the transfer rather than letting it drain in the background.
+                # Abandoning a generator without closing it holds the connection open
+                # and the next turn pays for it.
+                close = getattr(s, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:  # noqa: BLE001
+                        pass
             reply = "".join(parts).strip()
+            if cut:
+                reply = clip_to_sentence(reply)
+                log.info("deadline: answered from %d chars after %.1fs on %s/%s",
+                         len(reply), (time.perf_counter() - t0), choice.provider,
+                         choice.model)
+                attempts.append(f"{choice.provider}/{choice.model}: cut at deadline")
         else:
             r = client.chat.completions.create(
-                model=choice.model, messages=messages, max_tokens=max_tokens
+                model=choice.model, messages=messages, max_tokens=max_tokens,
+                **self.extras(choice.provider),
             )
             reply = (r.choices[0].message.content or "").strip()
             first_ms = (time.perf_counter() - t0) * 1000
@@ -344,8 +610,9 @@ class Router:
         total_ms = (time.perf_counter() - t0) * 1000
         self.ledger.record(choice.provider, choice.model, task=choice.task.value,
                            ok=True, status=200, latency_ms=total_ms)
-        attempts.append(f"{choice.provider}/{choice.model}: ok")
-        return Answer(reply, choice, first_ms, total_ms, attempts)
+        if not cut:
+            attempts.append(f"{choice.provider}/{choice.model}: ok")
+        return Answer(reply, choice, first_ms, total_ms, attempts, cut_short=cut)
 
 
 def _retry_after(exc: Exception) -> float | None:

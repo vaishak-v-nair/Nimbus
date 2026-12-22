@@ -16,6 +16,30 @@ dependencies = [
     "pyyaml>=6.0.3",
     "httpx>=0.28.1",
     "ddgs>=9.14.4",
+    # Transitive via httpx, pinned to a security floor: CVE-2026-71554 in h2 4.4.0.
+    # A transitive dependency is still ours - nobody attacking this cares which line
+    # of the lock file invited the library in.
+    "h2>=4.4.1",
+    "yt-dlp>=2026.7.4",
+    "datasets>=5.0.1",
+    "kaggle>=2.2.4",
+    "peft>=0.20.0",
+    "trl>=1.9.2",
+    "bitsandbytes>=0.50.0",
+    "accelerate>=1.14.0",
+    # Hands (computer use). uiautomation is a thin pure-Python wrapper over Windows UI
+    # Automation (Apache-2.0); Pillow draws the ghost cursor.
+    "uiautomation>=2.0.20; sys_platform == 'win32'",
+    "pillow>=10",
+    # webrtcvad/silero still import pkg_resources, which setuptools 81 removed - the
+    # endpointing test failed on a clean venv for exactly that reason.
+    "setuptools<81",
+    # The default persona voice is Kokoro, and it was not declared - a fresh venv
+    # silently fell back to Piper. MIT; the model files live in models/.
+    "kokoro-onnx>=0.4",
+    "onnxruntime>=1.20",
+    # The skills bridge (nimbus/skills_bridge.py): any MCP server's tools, gated.
+    "mcp>=2.0",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +49,29 @@ dependencies = [
 #   uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
 # scripts/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
 cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
+
+# Vocal affect (P9/S1). Optional because it pulls torch, which is larger than the
+# entire rest of Nimbus, and the feature is OFF by default. Nothing here is required
+# for a working assistant - nimbus/affect.py degrades to "no reading" if it is absent.
+#   uv pip install -e ".[affect]"
+#
+# transformers is pinned to a SECURITY floor, not a feature floor. funasr's own
+# requirement is loose, and on Python 3.12 the resolver picked transformers 4.17.0 -
+# which carries CVE-2023-6730 (CRITICAL, deserialization RCE) and six further HIGHs,
+# all of them arbitrary code execution while LOADING A MODEL. That is exactly what
+# nimbus/affect.py does on every start.
+#
+# The venv here runs 3.11 and resolved to 5.14.1, so this machine was never exposed.
+# Anyone installing on 3.12 would have been, silently - found by trivy, not by anything
+# failing. Caught before the repo went public rather than after.
+affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2",
+          "transformers>=5.5.0"]
+
+# LiveKit Agents (nimbus_livekit.py): semantic end-of-turn detection and phone/browser
+# reach. Framework Apache-2.0; the turn-detector MODEL is LiveKit Model License - usable
+# only inside LiveKit Agents, which is the only place Nimbus uses it.
+#   uv pip install -e ".[livekit]"
+livekit = ["livekit-agents[silero,turn-detector]>=1.9"]
 
 [tool.uv]
 python-preference = "managed"
