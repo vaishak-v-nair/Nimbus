@@ -29,13 +29,25 @@ cat > "$HOME/.config/systemd/user/noca-keyring.service" <<'U'
 [Unit]
 Description=Unlocked keyring for NOCA
 [Service]
+Type=dbus
+BusName=org.freedesktop.secrets
 ExecStart=/bin/sh -c 'exec gnome-keyring-daemon --foreground --replace --components=secrets --unlock < %h/.secrets/keyring'
 Restart=on-failure
 [Install]
 WantedBy=default.target
 U
+# Only this one may answer. Ubuntu also starts a keyring on demand, a LOCKED one, and on a
+# cold start whichever came first won: jobs then failed with "credential_locked".
+mkdir -p "$HOME/.local/share/dbus-1/services"
+cat > "$HOME/.local/share/dbus-1/services/org.freedesktop.secrets.service" <<'U'
+[D-BUS Service]
+Name=org.freedesktop.secrets
+Exec=/bin/false
+SystemdService=noca-keyring.service
+U
+systemctl --user mask --now gnome-keyring-daemon.socket gnome-keyring-daemon.service
 systemctl --user daemon-reload
-systemctl --user enable --now noca-keyring.service; sleep 2
+systemctl --user enable noca-keyring.service; systemctl --user restart noca-keyring.service
 noca credentials configure --backend secret-service >/dev/null
 noca credentials doctor
 echo "USER STAGE DONE"
