@@ -14,7 +14,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -88,15 +87,80 @@ def job(*lines, stop=False, goal="look something up"):
     return said
 
 
+def relay() -> None:
+    """The free-model relay, against a pretend provider on this PC."""
+    import urllib.error
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from importlib.machinery import SourceFileLoader
+
+    keep, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    m = SourceFileLoader("nimbus_models", str(ROOT / "scripts/noca/nimbus-models")).load_module()
+    sys.dont_write_bytecode = keep
+    seen: list[dict] = []
+    down: set[str] = set()
+
+    class Up(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(body | {"auth": self.headers["Authorization"]})
+            raw = json.dumps({"choices": [{"message": {"tool_calls": [
+                {"id": "c1", "extra_content": {"google": {"thought_signature": "SIG"}}}]}}]}).encode()
+            self.send_response(429 if body["model"] in down else 200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    up = HTTPServer(("127.0.0.1", 0), Up)
+    url = f"http://127.0.0.1:{up.server_port}/"
+    srv = m.serve(m.Models({"gemini": "G", "openrouter": "O"},
+                           [("gemini", url, "one"), ("openrouter", url, "two")]), "tok", 0)
+    for s in (up, srv):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+
+    def ask(token="tok", **body):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{srv.server_port}/v1/chat/completions",
+            json.dumps({"model": "nimbus/free", "messages": [], **body}).encode(),
+            {"Authorization": f"Bearer {token}"})
+        try:
+            return urllib.request.urlopen(req, timeout=10).status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    check(ask("guess") == 401 and not seen, "the sandboxed agent cannot spend your keys")
+    turn = [{"role": "assistant", "tool_calls": [{"id": i, "function": {}}]} for i in ("c1", "c9")]
+    ask(store=True)
+    ask(messages=turn)
+    sig = [t["tool_calls"][0]["extra_content"]["google"]["thought_signature"]
+           for t in seen[1]["messages"]]
+    check("store" not in seen[0] and sig == ["SIG", m.SKIP],
+          "Gemini gets its own signatures back and nothing it would refuse")
+    down.add("one")
+    ok = ask()
+    check(ok == 200 and [(s["model"], s["auth"]) for s in seen[2:]] ==
+          [("one", "Bearer G"), ("two", "Bearer O")], "a busy model hands over, each with its own key")
+    ask()
+    check(seen[-1]["model"] == "two" and len(seen) == 5, "and is left to rest")
+    down.add("two")
+    check(ask() == 503, "all busy is an error NOCA can retry, not a hang")
+    up.shutdown()
+    srv.shutdown()
+
+
 def offline() -> None:
-    os.environ[noca.KEY] = "test-key-not-real"
+    os.environ[noca.KEYS["gemini"]] = "test-key-not-real"
+    os.environ.pop(noca.KEYS["openrouter"], None)
     done = {"state": "completed", "final": {"conclusion": "It is **42**, see https://x.y/z"}}
     said = job({"state": "running"}, b"noise", done)
     check(said == ["The sandbox job is done. It is 42 , see"] or
           (len(said) == 1 and "42" in said[0] and "http" not in said[0] and "*" not in said[0]),
           "a finished job is announced once, fit to be heard")
     check("test-key" not in repr(Proc.calls) and "look something" not in repr(Proc.calls)
-          and Proc.last.stdin.sent == b"test-key-not-real\nlook something up",
+          and Proc.last.stdin.sent == b'{"gemini": "test-key-not-real"}\nlook something up',
           "the key and the job go by stdin, not the command line")
     for name, lines in {"no conclusion": [{"state": "completed", "final": None}],
                         "failed": [{"state": "failed", "error": "no router"}],
@@ -141,9 +205,7 @@ def offline() -> None:
     noca.free_mb = keep_mb
     check(full and not Proc.calls and keep_mb() > 0, "a full PC is left alone, and it says why")
 
-    route = (ROOT / "scripts/noca/route.sh").read_text(encoding="utf-8")
-    model = re.search(r'^MODEL="(.+)"$', route, re.M).group(1)
-    check(model == noca.MODEL and model.endswith(":free"), "one model, named twice, and free")
+    relay()
     seal = (ROOT / "scripts/noca/root.sh").read_text(encoding="utf-8")
     seal2 = (ROOT / "scripts/noca/target.sh").read_text(encoding="utf-8")
     check("[interop]\nenabled=false" in seal and "[automount]\nenabled=false" in seal

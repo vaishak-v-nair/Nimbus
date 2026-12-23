@@ -8,7 +8,7 @@ able and far less safe - so it gets a private desktop inside a sealed Ubuntu on 
 
   ASKS ONCE     the whole job needs the spoken confirm. Inside, it is not asked again:
                 there is nothing of yours in there to protect.
-  $0            only the free model named in MODEL is ever routed to.
+  $0            only the free models listed in scripts/noca/nimbus-models are used.
   LEAVES HERE   the job's wording and pictures of the PRIVATE desktop go to that model's
                 provider. Pictures of your own screen never do.
   UNTRUSTED     what comes back was read off web pages. It is spoken, never obeyed.
@@ -34,10 +34,9 @@ from .tools.base import Risk, registry
 
 log = logging.getLogger("nimbus.noca")
 DISTRO = "noca"
-MODEL = "particle-ai/particle-1:free"     # set in scripts/noca/route.sh
 MAX_SECONDS = 900.0
 MIN_FREE_MB = 3000
-KEY = "OPENROUTER_KEY"
+KEYS = {"gemini": "GOOGLE_AI_STUDIO_KEY", "openrouter": "OPENROUTER_KEY"}
 _NO_WINDOW = 0x08000000
 
 
@@ -142,7 +141,8 @@ class Sandbox:
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=_NO_WINDOW)
             # By stdin, never argv: a command line is readable by every program here.
-            proc.stdin.write(f"{os.environ.get(KEY, '')}\n{self.goal}".encode())
+            keys = {k: os.environ[v] for k, v in KEYS.items() if os.environ.get(v)}
+            proc.stdin.write(f"{json.dumps(keys)}\n{self.goal}".encode())
             proc.stdin.close()
             timer = threading.Timer(MAX_SECONDS, self.stop)
             timer.daemon = True
@@ -206,8 +206,8 @@ def register() -> bool:
     def sandbox_job(goal: str) -> str:
         if _box is None:
             raise RuntimeError("sandbox jobs only run while Nimbus is running live")
-        if not os.environ.get(KEY):
-            raise RuntimeError(f"{KEY} is not set, and the sandbox needs a model")
+        if not any(os.environ.get(v) for v in KEYS.values()):
+            raise RuntimeError("the sandbox needs a free Google or OpenRouter key in .env")
         if not _box.active and free_mb() < MIN_FREE_MB:
             raise RuntimeError("this PC is too low on memory to run the sandbox right now; "
                                "it needs about 3 gigabytes free")

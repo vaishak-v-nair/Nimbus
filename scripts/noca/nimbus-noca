@@ -1,10 +1,10 @@
 #!/bin/bash
 # Installed as /usr/local/bin/nimbus-noca. The one door between Nimbus and NOCA.
-#   nimbus-noca run  <id>   stdin: the model key on line 1, then the goal
+#   nimbus-noca run  <id>   stdin: the model keys as JSON on line 1, then the goal
 #   nimbus-noca stop <id>
 # `run` stays in the foreground printing one status line per change: WSL shuts an idle
 # distro down, so the task lives exactly as long as Nimbus is watching it.
-# The key is held in memory by NOCA's router and never written to disk in here.
+# The keys go to nimbus-models, in memory. NOCA gets a throwaway token instead of them.
 set -uo pipefail
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -62,8 +62,7 @@ run) ;;
 *) echo "usage: nimbus-noca run|stop <id>" >&2; exit 2 ;;
 esac
 
-IFS= read -r OPENROUTER_API_KEY || fail "no key"
-export OPENROUTER_API_KEY
+IFS= read -r keys || fail "no key"
 goal=$(cat); [ -n "$goal" ] || fail "no goal"
 echo '{"state":"starting"}'
 # Ubuntu may have woken a second ago: Docker and the keyring need a moment, and a gateway
@@ -75,13 +74,19 @@ done
   || rebuild || fail "the sandbox could not be rebuilt"
 # NOCA refuses new work while an orphaned job exists, and can neither stop nor destroy it.
 if unfinished; then rebuild || fail "the sandbox could not be rebuilt"; fi
-trap 'box stop' EXIT                          # a sandbox cut off mid-step comes back wedged
-noca router stop >/dev/null 2>&1              # so it picks up the key just given
+trap '[ -n "${relay:-}" ] && kill $relay; box stop' EXIT                          # a sandbox cut off mid-step comes back wedged
+noca router stop >/dev/null 2>&1              # so it picks up the token just made
+export NIMBUS_MODELS_TOKEN; NIMBUS_MODELS_TOKEN=$(head -c 30 /dev/urandom | base64 | tr -dc A-Za-z0-9)
+printf '{"token":"%s",%s\n' "$NIMBUS_MODELS_TOKEN" "${keys#\{}" \
+  | /usr/bin/python3 -I /usr/local/bin/nimbus-models >"$HOME/.noca/models.log" 2>&1 &
+relay=$!; unset keys
+for _ in $(seq 20); do grep -q ^ready "$HOME/.noca/models.log" && break; sleep .2; done
+kill -0 $relay 2>/dev/null || fail "the model relay did not start"
 timeout 30 noca router start >/dev/null 2>&1 || fail "the model router did not start"
 timeout 60 noca router probe "$BOX" >/dev/null 2>&1 || fail "the sandbox cannot reach the model router"
 out=$(timeout 120 noca task start "$BOX" --task-id "$id" --query "$goal" --approve-tools -o json 2>&1) \
   || { echo "$out" >&2; fail "the task did not start"; }
-unset OPENROUTER_API_KEY
+unset NIMBUS_MODELS_TOKEN
 last= silent=0
 while :; do
   s=$(timeout 40 noca task status "$BOX" --task-id "$id" -o json 2>/dev/null | tr -d '\n')

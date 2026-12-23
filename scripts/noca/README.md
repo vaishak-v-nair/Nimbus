@@ -11,7 +11,7 @@ bundled here. Pinned: v0.0.2-dev-v1, a pre-release (0.0.1 cannot link a sandbox 
 ## Install
 
 Needs WSL2, about 8 GB on the chosen drive, 3 GB of free memory while a job runs, and
-`OPENROUTER_KEY` in `.env`. From the repository root, in Git Bash:
+`GOOGLE_AI_STUDIO_KEY` or `OPENROUTER_KEY` (better both) in `.env`. From the repository root, in Git Bash:
 
 ```bash
 export MSYS_NO_PATHCONV=1
@@ -20,7 +20,9 @@ as() { wsl -d noca -u "$1" --exec bash -s < "scripts/noca/$2"; }
 as root root.sh; wsl --terminate noca        # seals it off; needs the restart to take
 as root target.sh; as desk desktop.sh; as noca user.sh
 wsl --terminate noca; as root register.sh; as noca route.sh
-wsl -d noca -u root --exec bash -c 'cat > /usr/local/bin/nimbus-noca; chmod 755 /usr/local/bin/nimbus-noca' < scripts/noca/nimbus-noca
+for f in nimbus-noca nimbus-models; do
+  wsl -d noca -u root --exec bash -c "cat > /usr/local/bin/$f; chmod 755 /usr/local/bin/$f" < scripts/noca/$f
+done
 uv run scripts/test_noca.py --live "Open example.com and tell me the main heading"
 ```
 
@@ -45,4 +47,5 @@ runs, and loses them however that ends.
 
 What is NOT sealed: `desk` has the open internet, and a page it reads can try to mislead it.
 Do not sign in to anything in there. The job's wording and pictures of that private desktop
-go to the free model's provider through OpenRouter.
+go to whichever free model answers: Google's, or one behind OpenRouter. NOCA itself never
+holds your keys, only a token made up for that job.
