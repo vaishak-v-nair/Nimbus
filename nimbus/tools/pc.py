@@ -9,6 +9,7 @@ Spotify and costs maintenance forever.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import subprocess
 import time
@@ -60,12 +61,52 @@ def get_time() -> str:
     },
 )
 def open_app(name: str) -> str:
+    """Launched by Windows directly, never through cmd. `start` put up a "cannot find
+    'Calculator'" box while this reported success, and read an & in a name as a second
+    command to run."""
     target = name.strip()
-    if "." in target and " " not in target:  # looks like a domain
+    if "." in target and " " not in target and not target.lower().endswith(".exe"):
         target = target if target.startswith(("http://", "https://")) else f"https://{target}"
-    subprocess.Popen(["cmd", "/c", "start", "", target], shell=False,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        target = _start_menu_target(target) or target
+    try:
+        os.startfile(target)
+    except OSError:
+        raise ValueError(f"there is no app called {name}") from None
     return f"opened {name}"
+
+
+_start_apps: dict[str, str] = {}
+
+
+def _start_menu_target(name: str) -> str | None:
+    """The app as the Start menu knows it: "calculator" -> its launchable id.
+
+    Exact name first, then a name that STARTS with what was said ("visual studio" ->
+    "Visual Studio Code"), shortest first. Nothing looser: opening the wrong app is
+    worse than saying it isn't there.
+    """
+    if not _start_apps:
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                 "Get-StartApps | ConvertTo-Json -Compress"],
+                capture_output=True, timeout=15, creationflags=0x08000000).stdout
+            for a in json.loads(out.decode("utf-8", "replace") or "[]"):
+                _start_apps.setdefault(a["Name"].lower(), a["AppID"])
+        except Exception:  # noqa: BLE001 - fall back to letting Windows resolve it
+            return None
+    want = " ".join(name.lower().split())
+    if not want:
+        return None
+    app = _start_apps.get(want)
+    if app is None:
+        near = sorted((n for n in _start_apps if n.startswith(want + " ")), key=len)
+        app = _start_apps[near[0]] if near else None
+    if app is None:
+        return None
+    return app if app.startswith(("http://", "https://")) else f"shell:AppsFolder\\{app}"
 
 
 @registry.tool(

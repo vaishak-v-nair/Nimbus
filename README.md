@@ -61,9 +61,23 @@ uv run python -m nimbus.hands.ghost     # watch the ghost cursor fly a lap
 
 Say *"where's the export button?"* and the ghost points; *"click Next"* and it presses
 it; *"type hello team into the message box"* and it types (it never presses Enter).
-Nimbus reads Windows UI Automation instead of streaming screenshots to a cloud model,
-so nothing on your screen leaves the machine. `NIMBUS_HANDS_SPEED=0.5` slows it down
+Nimbus reads Windows UI Automation instead of streaming screenshots to a cloud model. `NIMBUS_HANDS_SPEED=0.5` slows it down
 to follow every step; `NIMBUS_HANDS=0` turns the pack off.
+
+**Whole jobs.** *"Open the calculator and work out 12 times 8"* is planned, done step by
+step and then checked: Nimbus says it worked only if the proof is really on the screen.
+Move the mouse or say "stop" and it stops. Sending, deleting, paying and pressing Enter
+outside a search box each wait for "confirm"; terminals and password boxes are off limits.
+The method (plan, act on fresh state, verify against evidence) follows NVIDIA's
+[NOCA](https://github.com/NVIDIA/NOCA).
+
+*What leaves the machine:* no screenshots, ever. But choosing the next step means sending
+the **names of the buttons and the text** in the window being worked in to the online model
+answering. Nothing is sent before the right app is in front. Asking what is on your screen
+sends the same. For a window with something private in it, do it yourself.
+
+**A computer of its own.** Long web jobs can go to NVIDIA's real NOCA agent in a sealed
+Ubuntu that cannot see this PC. Optional: [scripts/noca](scripts/noca/README.md).
 
 ## Other ways in
 

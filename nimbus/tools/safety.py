@@ -168,6 +168,14 @@ class Executor:
                            error=f"cancelled - say '{CONFIRM_PHRASE}' to go ahead")
         return self.execute(name, args, confirmed=True)
 
+    def withdraw_confirmation(self, token: str) -> None:
+        """Take back a question nobody answered, so a later "confirm" meant for
+        something else cannot land on it. Only the asker's own token matches."""
+        if self._pending is not None and self._pending[1].get("token") == token:
+            name, args = self._pending
+            self._pending = None
+            self._audit(tool=name, args=args, outcome="confirmation_expired")
+
     @property
     def awaiting_confirmation(self) -> bool:
         return self._pending is not None

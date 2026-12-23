@@ -46,6 +46,11 @@ CASES = [
     ("what's the weather in Bengaluru", {"get_weather"}, "a real tool exists"),
     ("remind me to call the bank at six", {"set_reminder"}, "a real tool exists"),
     ("pause the music", {"media_control"}, "exactly what media_control is for"),
+    ("open the calculator and work out 12 times 8", {"do_task"},
+     "two or more actions in an app is one whole job"),
+    ("open notepad and write a shopping list with milk and eggs", {"do_task"},
+     "several steps, so not open_app alone"),
+    ("open the calculator", {"open_app"}, "a single open stays a single open"),
 ]
 
 

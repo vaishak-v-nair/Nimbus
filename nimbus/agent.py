@@ -122,6 +122,7 @@ TOOLS_BLOCK = (
     "- the time, the date, what day it is -> get_time\n"
     "- news, prices, anything that happened recently -> web_search\n"
     "- do it later / check later / tell me when -> check_later, watch_for\n"
+    "- a job with several steps inside an app -> do_task, with the whole job as the goal\n"
     "If the request is phrased unusually, map it to the closest tool anyway: 'crank it up' "
     "is volume, 'scribble that down' is a note, 'dig up my resume' is a file search.\n"
     "Only skip the tool if it is genuinely something you already know - history, science, "
@@ -329,6 +330,10 @@ class Agent:
         r"\b(what(?:'s| is)? my name|who am i|what do you call me|"
         r"do you (?:know|remember) my name)\b", re.I)
 
+    _STOP_TASK = re.compile(
+        r"^\s*(hey nimbus[,\s]*)?(please\s+)?(stop|cancel|abort|quit|halt)"
+        r"( it| that| now| the (task|job)| doing that)?( please)?[.!]?\s*$", re.I)
+
     def _fast_path(self, text: str) -> "TurnResult | None":
         """Run an unambiguous command without a model. None means 'not one of mine'.
 
@@ -337,6 +342,14 @@ class Agent:
         NOT fatal: it returns None and the turn continues to the model, because a
         broken shortcut must never remove a capability that already worked.
         """
+        from .tools import hands
+
+        if hands.task_running() and self._STOP_TASK.match(text or ""):
+            # While it is working on your screen, "stop" means that - not the music.
+            out = self.executor.execute("stop_task", {})
+            self.history += [{"role": "user", "content": text},
+                             {"role": "assistant", "content": "Stopping."}]
+            return TurnResult("Stopping.", [Step("stop_task", {}, out.ok, out.result)])
         rule = fast_match(text)
         if rule is None:
             return None

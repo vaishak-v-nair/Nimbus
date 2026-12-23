@@ -41,6 +41,8 @@ class Tool:
     pack: str = "misc"
     # Spoken back to the user before a CONFIRM tool runs. "{args}" is filled in.
     confirm_template: str = "You want me to {name} with {args}, correct?"
+    # Never offered to a model. For steps the code itself takes through the gate.
+    internal: bool = False
 
     def openai_schema(self) -> dict[str, Any]:
         """The shape Groq / NIM / Ollama all expect for function calling."""
@@ -77,7 +79,7 @@ class ToolRegistry:
 
     def tool(self, *, name: str, description: str, parameters: dict,
              risk: Risk = Risk.SAFE, pack: str = "misc",
-             confirm_template: str | None = None) -> Callable:
+             confirm_template: str | None = None, internal: bool = False) -> Callable:
         """Decorator form. Keeps the schema next to the code that implements it, so
         they cannot drift - the commonest way tool layers rot."""
 
@@ -86,6 +88,7 @@ class ToolRegistry:
                 name=name, description=description, parameters=parameters,
                 handler=fn, risk=risk, pack=pack,
                 confirm_template=confirm_template or Tool.confirm_template,
+                internal=internal,
             ))
             return fn
 
@@ -109,10 +112,10 @@ class ToolRegistry:
 
     def openai_schemas(self, packs: list[str] | None = None) -> list[dict]:
         tools = self.all() if packs is None else [t for t in self.all() if t.pack in packs]
-        return [t.openai_schema() for t in tools]
+        return [t.openai_schema() for t in tools if not t.internal]
 
     def mcp_manifests(self) -> list[dict]:
-        return [t.mcp_manifest() for t in self.all()]
+        return [t.mcp_manifest() for t in self.all() if not t.internal]
 
     # ---------- execution ----------
 

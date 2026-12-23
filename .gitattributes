@@ -1,0 +1,2 @@
+# Run inside Linux: a carriage return breaks them.
+scripts/noca/* text eol=lf
