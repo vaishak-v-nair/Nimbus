@@ -75,6 +75,12 @@ done
 # NOCA refuses new work while an orphaned job exists, and can neither stop nor destroy it.
 if unfinished; then rebuild || fail "the sandbox could not be rebuilt"; fi
 trap '[ -n "${relay:-}" ] && kill $relay; box stop' EXIT                          # a sandbox cut off mid-step comes back wedged
+# After a cold start its mouse, browser and terminal come up last. A job that gets there
+# first is told "service unavailable" and stops to ask a person about it.
+for p in 8000 8001 8002; do
+  for n in $(seq 60); do timeout 1 bash -c "</dev/tcp/10.77.0.1/$p" 2>/dev/null && break; sleep 1; done
+  [ "$n" -lt 60 ] || fail "the sandbox desktop did not start"
+done
 noca router stop >/dev/null 2>&1              # so it picks up the token just made
 export NIMBUS_MODELS_TOKEN; NIMBUS_MODELS_TOKEN=$(head -c 30 /dev/urandom | base64 | tr -dc A-Za-z0-9)
 printf '{"token":"%s",%s\n' "$NIMBUS_MODELS_TOKEN" "${keys#\{}" \
@@ -94,5 +100,12 @@ while :; do
   if [ -n "$s" ]; then silent=0; elif (( ++silent >= 5 )); then fail "the sandbox stopped answering"; fi
   case $s in *'"state":"completed"'*|*'"state":"failed"'*|*'"state":"stopped"'*|\
              *'"state": "completed"'*|*'"state": "failed"'*|*'"state": "stopped"'*) exit 0 ;; esac
+  case $s in *'"state":"awaiting_'*|*'"state": "awaiting_'*)
+    # Nobody is in there to answer. Say what it wanted and end, rather than wait in silence.
+    q=$(noca task feedback list "$BOX" --task-id "$id" -o json 2>/dev/null \
+      | sed -n 's/^ *"question": *"\(.*\)",\{0,1\}$/\1/p' | tail -1 | tr -d '\\"' | cut -c1-200)
+    timeout 20 noca task stop "$BOX" --task-id "$id" >/dev/null 2>&1
+    fail "it stopped to ask: ${q:-something}" ;;
+  esac
   sleep 3
 done
