@@ -16,12 +16,16 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 UPSTREAMS = [   # (key, url, model), best first. All must see pictures and call tools.
-    ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-     "gemini-3.5-flash-lite"),
+    ("gemini", GEMINI, "gemini-3.5-flash-lite"),
     ("openrouter", OPENROUTER, "particle-ai/particle-1:free"),
     ("openrouter", OPENROUTER, "nvidia/nemotron-3.5-super-vl:free"),
 ]
+# Planning, and judging whether the job is done, go here first. The quick model calls a
+# job done without citing what proves it, and NOCA then rightly refuses to finish.
+CAREFUL = ("gemini", GEMINI, "gemini-3.5-flash")
+JUDGING = {"propose_plan", "assess"}
 assert all(m.endswith(":free") for k, _u, m in UPSTREAMS if k == "openrouter")
 # Gemini refuses a whole request over one field it does not know.
 GEMINI_FIELDS = {"messages", "tools", "tool_choice", "max_tokens", "max_completion_tokens",
@@ -32,7 +36,8 @@ EACH, REST = 55, 45
 
 
 class Models:
-    def __init__(self, keys, upstreams=UPSTREAMS):
+    def __init__(self, keys, upstreams=UPSTREAMS, careful=CAREFUL):
+        self.careful = careful if keys.get(careful[0]) else None
         self.keys, self.upstreams = keys, [u for u in upstreams if keys.get(u[0])]
         self.signatures, self.resting = {}, {}
 
@@ -62,7 +67,9 @@ class Models:
     def ask(self, body):
         """(status, content type, bytes) from the first model that answers."""
         now = time.monotonic()
-        order = sorted(self.upstreams, key=lambda u: self.resting.get(u[2], 0) > now)
+        names = {(t.get("function") or {}).get("name") for t in body.get("tools") or []}
+        first = [self.careful] if self.careful and names & JUDGING else []
+        order = sorted(first + self.upstreams, key=lambda u: self.resting.get(u[2], 0) > now)
         t0, tried = now, []
         for kind, url, model in order:
             left = 112 - (time.monotonic() - t0)     # NOCA itself gives up at 120

@@ -117,7 +117,8 @@ def relay() -> None:
     up = HTTPServer(("127.0.0.1", 0), Up)
     url = f"http://127.0.0.1:{up.server_port}/"
     srv = m.serve(m.Models({"gemini": "G", "openrouter": "O"},
-                           [("gemini", url, "one"), ("openrouter", url, "two")]), "tok", 0)
+                           [("gemini", url, "one"), ("openrouter", url, "two")],
+                          careful=("gemini", url, "wise")), "tok", 0)
     for s in (up, srv):
         threading.Thread(target=s.serve_forever, daemon=True).start()
 
@@ -147,6 +148,8 @@ def relay() -> None:
     check(seen[-1]["model"] == "two" and len(seen) == 5, "and is left to rest")
     down.add("two")
     check(ask() == 503, "all busy is an error NOCA can retry, not a hang")
+    ask(tools=[{"type": "function", "function": {"name": "assess"}}])
+    check(seen[-1]["model"] == "wise", "judging whether it is done goes to the careful model")
     up.shutdown()
     srv.shutdown()
 

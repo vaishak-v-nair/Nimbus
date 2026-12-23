@@ -21,7 +21,7 @@ as root root.sh; wsl --terminate noca        # seals it off; needs the restart t
 as root target.sh; as desk desktop.sh; as noca user.sh
 wsl --terminate noca; as root register.sh; as noca route.sh
 for f in nimbus-noca nimbus-models; do
-  wsl -d noca -u root --exec bash -c "cat > /usr/local/bin/$f; chmod 755 /usr/local/bin/$f" < scripts/noca/$f
+  wsl -d noca -u root --exec bash -c "cat > /tmp/$f; install -m 755 /tmp/$f /usr/local/bin/; rm /tmp/$f" < scripts/noca/$f
 done
 uv run scripts/test_noca.py --live "Open example.com and tell me the main heading"
 ```

@@ -89,7 +89,9 @@ relay=$!; unset keys
 for _ in $(seq 20); do grep -q ^ready "$HOME/.noca/models.log" && break; sleep .2; done
 kill -0 $relay 2>/dev/null || fail "the model relay did not start"
 timeout 30 noca router start >/dev/null 2>&1 || fail "the model router did not start"
-timeout 60 noca router probe "$BOX" >/dev/null 2>&1 || fail "the sandbox cannot reach the model router"
+# After a crash the sandbox can call itself ready and reach nothing. Only this shows it.
+probe() { timeout 60 noca router probe "$BOX" >/dev/null 2>&1; }
+probe || { rebuild && probe; } || fail "the sandbox cannot reach the model router"
 out=$(timeout 120 noca task start "$BOX" --task-id "$id" --query "$goal" --approve-tools -o json 2>&1) \
   || { echo "$out" >&2; fail "the task did not start"; }
 unset NIMBUS_MODELS_TOKEN
@@ -106,6 +108,9 @@ while :; do
       | sed -n 's/^ *"question": *"\(.*\)",\{0,1\}$/\1/p' | tail -1 | tr -d '\\"' | cut -c1-200)
     timeout 20 noca task stop "$BOX" --task-id "$id" >/dev/null 2>&1
     fail "it stopped to ask: ${q:-something}" ;;
+  *'"state":"paused"'*|*'"state": "paused"'*)   # done its best and could not prove it
+    timeout 20 noca task stop "$BOX" --task-id "$id" >/dev/null 2>&1
+    fail "it could not confirm the result" ;;
   esac
   sleep 3
 done
