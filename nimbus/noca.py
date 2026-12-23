@@ -34,7 +34,7 @@ from .tools.base import Risk, registry
 
 log = logging.getLogger("nimbus.noca")
 DISTRO = "noca"
-MODEL = "nvidia/nemotron-3.5-super-vl:free"     # set in scripts/noca/route.sh
+MODEL = "particle-ai/particle-1:free"     # set in scripts/noca/route.sh
 MAX_SECONDS = 900.0
 MIN_FREE_MB = 3000
 KEY = "OPENROUTER_KEY"

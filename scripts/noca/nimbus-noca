@@ -41,14 +41,23 @@ reset_gateway() {
   local d="$HOME/.noca" u
   for u in $(systemctl --user list-units --all --plain --no-legend 'noca-openshell-*' | awk '{print $1}'); do
     systemctl --user disable --now "$u"
+    rm -f "$HOME/.config/systemd/user/$u"
   done
+  # Without this systemd still holds the removed service, and NOCA refuses to replace it.
+  systemctl --user daemon-reload; systemctl --user reset-failed 2>/dev/null
   docker ps -aq --filter "name=openshell-default--$BOX-" | xargs -r docker rm -f
   rm -rf "$d/wedged"; mkdir "$d/wedged"
   mv "$d/openshell/gateway" "$d/sandboxes.yaml" "$d/wedged/"
 }
 
+unfinished() {   # is a job from an earlier, cut-off run still marked as going?
+  noca task list "$BOX" -o json 2>/dev/null | sed -n 's/.*"state": *"\([^"]*\)".*/\1/p' \
+    | grep -qvE '^(completed|failed|stopped)$'
+}
+
 case $cmd in
-stop) timeout 60 noca task stop "$BOX" --task-id "$id" -o json; exit $? ;;
+stop) # Ask first; if NOCA will not, switch the sandbox off. "Stop" has to mean stop.
+  timeout 20 noca task stop "$BOX" --task-id "$id" -o json || box stop; exit $? ;;
 run) ;;
 *) echo "usage: nimbus-noca run|stop <id>" >&2; exit 2 ;;
 esac
@@ -64,6 +73,8 @@ for _ in $(seq 40); do
 done
 { timeout 120 noca gateway start >/dev/null 2>&1 && { ready 1 || { box start; ready; }; }; } \
   || rebuild || fail "the sandbox could not be rebuilt"
+# NOCA refuses new work while an orphaned job exists, and can neither stop nor destroy it.
+if unfinished; then rebuild || fail "the sandbox could not be rebuilt"; fi
 trap 'box stop' EXIT                          # a sandbox cut off mid-step comes back wedged
 noca router stop >/dev/null 2>&1              # so it picks up the key just given
 timeout 30 noca router start >/dev/null 2>&1 || fail "the model router did not start"
@@ -71,10 +82,11 @@ timeout 60 noca router probe "$BOX" >/dev/null 2>&1 || fail "the sandbox cannot 
 out=$(timeout 120 noca task start "$BOX" --task-id "$id" --query "$goal" --approve-tools -o json 2>&1) \
   || { echo "$out" >&2; fail "the task did not start"; }
 unset OPENROUTER_API_KEY
-last=
+last= silent=0
 while :; do
   s=$(timeout 40 noca task status "$BOX" --task-id "$id" -o json 2>/dev/null | tr -d '\n')
   if [ -n "$s" ] && [ "$s" != "$last" ]; then printf '%s\n' "$s"; last=$s; fi
+  if [ -n "$s" ]; then silent=0; elif (( ++silent >= 5 )); then fail "the sandbox stopped answering"; fi
   case $s in *'"state":"completed"'*|*'"state":"failed"'*|*'"state":"stopped"'*|\
              *'"state": "completed"'*|*'"state": "failed"'*|*'"state": "stopped"'*) exit 0 ;; esac
   sleep 3
