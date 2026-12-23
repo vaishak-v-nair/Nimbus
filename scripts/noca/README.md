@@ -38,6 +38,7 @@ and worked until it was closed (Dec 2026):
 | `C:`, `D:`, `E:` mounted at `/mnt` | `automount` off |
 | `sudo mount -t drvfs C:` | the agent's account, `desk`, has no admin rights and no Docker |
 | Windows display, clipboard and **microphone** at `/mnt/wslg` | detached at boot |
+| The model router, which would spend your free allowance | firewall: `desk` cannot reach it |
 | Your router and other devices | firewall: `desk` reaches the internet only |
 
 Starting Windows programs (`/run/WSL`) is off, and its channel is root-only as well.

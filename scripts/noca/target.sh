@@ -44,6 +44,8 @@ table inet noca {
     type filter hook output priority 0; policy accept;
     meta skuid != $(id -u desk) accept
     ct state established,related accept
+    # NOCA's gateway and model router: the router asks for no password.
+    oifname "lo" tcp dport { 8080, 8090, 8091 } reject
     oifname "lo" accept
     ip daddr $DNS meta l4proto { tcp, udp } th dport 53 accept
     ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
@@ -53,6 +55,15 @@ table inet noca {
 N
 mkdir -p /etc/ssh/sshd_config.d
 printf 'ListenAddress 10.77.0.1\nAllowUsers desk\nPermitRootLogin no\nPasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/00-noca.conf
+# WSL now and then hands desk's session a folder owned by someone else at boot. Nothing
+# retried, and NOCA's services give up after 5 tries in one second, so the desktop stayed
+# dead until the next restart. Both now keep trying.
+U=user@$(id -u desk).service
+mkdir -p "/etc/systemd/system/$U.d" /etc/systemd/system/noca-services-.service.d
+printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestart=on-failure\nRestartSec=2\n' \
+  > "/etc/systemd/system/$U.d/retry.conf"
+printf '[Unit]\nAfter=%s\nStartLimitIntervalSec=0\n[Service]\nRestartSec=3\n' "$U" \
+  > /etc/systemd/system/noca-services-.service.d/retry.conf
 systemctl daemon-reload
 systemctl disable --now ssh.socket >/dev/null 2>&1 || true
 systemctl enable --now noca-net.service; systemctl restart noca-net.service
