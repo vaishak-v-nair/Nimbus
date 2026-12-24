@@ -98,7 +98,7 @@ servers. Their tools are confirm-class unless you mark them safe.
 ## Verify it
 
 ```powershell
-uv run scripts/verify_all.py          # 31 offline checks, a few minutes, no keys needed
+uv run scripts/verify_all.py          # 32 offline checks, a few minutes, no keys needed
 uv run scripts/verify_all.py --live   # plus real providers
 ```
 
