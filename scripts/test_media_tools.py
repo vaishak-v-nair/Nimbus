@@ -79,6 +79,10 @@ def main() -> int:
           "there is no delete operation to misuse")
 
     # ---- real work --------------------------------------------------------
+    from nimbus.external import ExternalRunner
+    if not ExternalRunner().available():
+        print("video tools not installed (scripts/quarantine_install.py)")
+        return 77 if all(results) else 1
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         mediadir = Path(td) / "media"
         mediadir.mkdir()

@@ -5,7 +5,8 @@ brings it back, which is the difference between an assistant and an application 
 have to remember to launch.
 
     uv run nimbus_service.py                 supervise, restart on crash
-    uv run nimbus_service.py --install       add to Windows startup (per-user)
+    uv run nimbus_service.py --install       start at login (per-user)
+    uv run nimbus_service.py --at-login      what that runs
     uv run nimbus_service.py --uninstall     remove it
     uv run nimbus_service.py --status        is it running, and what is in startup
 
@@ -31,7 +32,9 @@ from rich.console import Console
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from nimbus.resilience import LOCK, Backoff, SingleInstance, supervise  # noqa: E402
+from nimbus.lifecycle import SERVICE  # noqa: E402
+from nimbus.resilience import (LOCK, AlreadyRunning, Backoff,  # noqa: E402
+                               SingleInstance, supervise)
 
 console = Console()
 RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
@@ -42,7 +45,7 @@ def _launch_command() -> str:
     """The exact command Windows should run at login."""
     pyw = Path(sys.executable).with_name("pythonw.exe")     # no console window
     exe = pyw if pyw.exists() else Path(sys.executable)
-    return f'"{exe}" "{ROOT / "nimbus_service.py"}"'
+    return f'"{exe}" "{ROOT / "nimbus_service.py"}" --at-login'
 
 
 def install() -> int:
@@ -76,7 +79,7 @@ def status() -> int:
         console.print(f"[green]in startup[/green]  [dim]{line}[/dim]")
     else:
         console.print("[yellow]not in startup[/yellow]  "
-                      "[dim]uv run nimbus_service.py --install[/dim]")
+                      "[dim]nimbus autostart on[/dim]")
 
     if LOCK.exists():
         pid = LOCK.read_text(encoding="utf-8").strip()
@@ -93,6 +96,8 @@ def main() -> int:
     ap.add_argument("--install", action="store_true")
     ap.add_argument("--uninstall", action="store_true")
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--at-login", action="store_true",
+                    help="what Windows runs: start in the background, open the window")
     ap.add_argument("--max-restarts", type=int, default=0, help="0 = forever")
     args, passthrough = ap.parse_known_args()
 
@@ -102,13 +107,28 @@ def main() -> int:
         return uninstall()
     if args.status:
         return status()
+    if args.at_login:
+        from nimbus import lifecycle
+
+        up = lifecycle.start()
+        lifecycle.open_window()
+        return 0 if up else 1
 
     if os.name != "nt":
         console.print("[dim]Startup registration is Windows-only; supervising anyway.[/dim]")
 
+    lock = SingleInstance(SERVICE)
+    try:
+        lock.acquire()
+    except AlreadyRunning:
+        console.print("[yellow]Nimbus is already being looked after.[/yellow]")
+        return 1
     console.print("[bold]Supervising Nimbus[/bold] [dim]Ctrl-C to stop for good[/dim]")
-    return supervise([str(ROOT / "nimbus_live.py"), *passthrough],
-                     backoff=Backoff(), max_restarts=args.max_restarts)
+    try:
+        return supervise([str(ROOT / "nimbus_live.py"), *passthrough],
+                         backoff=Backoff(), max_restarts=args.max_restarts)
+    finally:
+        lock.release()
 
 
 if __name__ == "__main__":

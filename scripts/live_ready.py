@@ -66,14 +66,17 @@ def main() -> int:
     from nimbus.agent import load_persona
 
     prompt, voice = load_persona()
-    vp = ROOT / "models" / f"{voice}.onnx"
-    fatal += not check("voice model", vp.is_file(),
-                       f"{voice}" if vp.is_file() else f"missing {vp.name}")
+    if "kokoro:" in voice:
+        from nimbus import assets
+        have = assets.voice_ready()
+    else:
+        have = (ROOT / "models" / f"{voice}.onnx").is_file() or voice.startswith("clone:")
+    fatal += not check("voice model", have, voice if have else f"missing files for {voice}")
 
     try:
         import smoke_test as st
 
-        model = os.environ.get("SMOKE_STT_MODEL", "medium.en")
+        model = st.STT_MODEL
         check("speech to text", True, f"faster-whisper {model}")
         _ = st.SAMPLE_RATE
     except Exception as e:  # noqa: BLE001

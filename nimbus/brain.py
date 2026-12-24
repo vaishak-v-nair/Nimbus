@@ -6,8 +6,8 @@ ignores it (personal knowledge is Class L), and Nimbus indexes it with the same
 retrieval that already proved itself on the eval corpus (recall@4 83.5%, refusal
 floor measured, scripts/eval_rag.py).
 
-It also reaches OUTWARD, read-only: if the Second Brain vault exists on this
-machine, its notes are indexed too. Asked "what do I know about X", Nimbus answers
+It also reaches OUTWARD, read-only: name other note folders in NIMBUS_BRAIN_EXTRA
+(separated by ;) and they are indexed too. Asked "what do I know about X", Nimbus answers
 from everything written down - project brain plus personal vault - or says plainly
 that nothing covers it. The refusal floor matters more here than anywhere: this is
 the person's OWN knowledge, and inventing an answer inside it would be gaslighting
@@ -30,14 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BRAIN = ROOT / "brain"
 log = logging.getLogger("nimbus.brain")
 
-# Read-only outward reach. Extra roots come from the environment so a different
-# machine (or none) changes configuration, not code.
-_DEFAULT_EXTRA = r"E:\Second Brain"
-
 
 def _roots() -> list[Path]:
     roots = [BRAIN]
-    extra = os.environ.get("NIMBUS_BRAIN_EXTRA", _DEFAULT_EXTRA)
+    extra = os.environ.get("NIMBUS_BRAIN_EXTRA", "")
     for raw in extra.split(";"):
         p = Path(raw.strip())
         if raw.strip() and p.is_dir():

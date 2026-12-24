@@ -70,9 +70,8 @@ def main() -> int:
 
     trivy = find_trivy()
     if not trivy:
-        console.print("[yellow]trivy is not installed.[/yellow]  "
-                      "[dim]winget install AquaSecurity.Trivy[/dim]")
-        return 0          # absence of the tool is not a vulnerability finding
+        console.print("trivy is not installed (winget install AquaSecurity.Trivy)")
+        return 77         # skipped: absence of the tool is neither a finding nor a pass
     console.print(f"[dim]{trivy}[/dim]")
 
     severity = "CRITICAL,HIGH,MEDIUM,LOW" if args.all else "CRITICAL,HIGH,MEDIUM"

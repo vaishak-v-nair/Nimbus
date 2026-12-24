@@ -1,0 +1,40 @@
+name: checks
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+  workflow_call:          # release.yml runs exactly these before building anything
+permissions: { contents: read }
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env: { PYTHONUTF8: "1" }
+
+jobs:
+  offline:
+    name: offline checks
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with: { version: "0.12.13", enable-cache: true }
+      - run: uv sync --frozen --no-dev
+      - run: uv run --no-sync scripts/verify_all.py
+
+  # What a stranger gets: the real installer, the real voice and hearing, a pretend
+  # microphone, a question and its answer, an update and a removal.
+  install:
+    name: install and talk
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.11" }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/hf
+          key: hearing-${{ hashFiles('nimbus/assets.py') }}
+      - run: python scripts/test_install.py --dir "$env:RUNNER_TEMP"
+        env: { HF_HOME: "~/hf" }

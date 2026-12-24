@@ -59,3 +59,8 @@ data/training_logs/
 data/nimbus_dataset/sft_adapter/
 data/nimbus_dataset/dpo_adapter/
 VERDICT.txt
+
+# Built by scripts/make_release.py, and the window inside an installed copy
+/dist/
+/bin/
+.installed.json

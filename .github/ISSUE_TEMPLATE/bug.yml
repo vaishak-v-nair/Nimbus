@@ -1,0 +1,19 @@
+name: Something is not working
+description: Tell us what happened
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What did you do, and what happened instead? }
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `nimbus doctor`
+      description: It has no keys in it and nothing you said to Nimbus.
+      render: text
+    validations: { required: true }
+  - type: markdown
+    attributes:
+      value: >-
+        Please do not attach `data/logs/nimbus.log` or anything else from `data`. They hold
+        what you said to Nimbus, and issues are public.

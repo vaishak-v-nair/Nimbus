@@ -1,2 +1,5 @@
 # Run inside Linux: a carriage return breaks them.
 scripts/noca/* text eol=lf
+# cmd.exe misreads long scripts that end lines the Unix way.
+*.cmd text eol=crlf
+*.bat text eol=crlf

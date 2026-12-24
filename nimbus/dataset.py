@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
-HF_CACHE = Path(os.environ.get("HF_HOME", r"E:\hf_cache"))
+HF_CACHE = Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface")
 OUT_DIR = ROOT / "data" / "nimbus_dataset"
 
 log = logging.getLogger("nimbus.dataset")

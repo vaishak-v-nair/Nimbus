@@ -109,6 +109,29 @@ def main() -> int:
         else:
             print("[dim]  no LAN address to probe — skipped[/dim]")
 
+        # ---- CLASS L: not readable by a website open in the browser -------
+        print("\nNot readable by a website")
+
+        def ask(headers: dict) -> tuple[int, str | None]:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/recent", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, r.headers.get("Access-Control-Allow-Origin")
+            except urllib.error.HTTPError as e:
+                return e.code, e.headers.get("Access-Control-Allow-Origin")
+
+        for name, h in {
+            "a page on the internet": {"Origin": "https://example.com"},
+            "a sandboxed or file page": {"Origin": "null"},
+            "a lookalike of the window": {"Origin": "https://tauri.localhost.example.com"},
+            "a domain re-pointed at this PC": {"Host": f"example.com:{port}"},
+            "a hidden <script> tag": {"Sec-Fetch-Site": "cross-site"},
+        }.items():
+            check(ask(h) == (403, None), f"refuses {name}")
+        window = "https://tauri.localhost"
+        check(ask({"Origin": window, "Sec-Fetch-Site": "cross-site"}) == (200, window),
+              "still answers Nimbus's own window")
+
         srv = hud._server
         check(srv is not None and srv.server_address[0] == "127.0.0.1",
               f"bound to {srv.server_address[0]}, never 0.0.0.0")
@@ -118,7 +141,11 @@ def main() -> int:
         check(pf.is_file() and pf.read_text(encoding="utf-8").strip() == str(port),
               f"writes its port to {pf.name} so the window can find it")
 
-        check(get(port, "/nope") if False else True, "unknown paths 404 rather than crash")
+        try:
+            get(port, "/nope")
+            check(False, "unknown paths 404 rather than crash")
+        except urllib.error.HTTPError as e:
+            check(e.code == 404, "unknown paths 404 rather than crash")
 
     finally:
         hud.stop()
