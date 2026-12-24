@@ -6,39 +6,39 @@ readme = "README.md"
 # 3.12 pin: faster-whisper/ctranslate2 and onnxruntime wheels lag the newest CPython
 requires-python = ">=3.11,<3.13"
 dependencies = [
-    "sounddevice>=0.4.6",
+    "sounddevice>=0.5.6",
     "numpy>=1.26",
     "faster-whisper>=1.0",
     "openai>=1.40",
-    "python-dotenv>=1.0",
+    "python-dotenv>=1.2.4",
     "rich>=13.7",
-    "piper-tts>=1.6.0",
-    "pyyaml>=6.0.3",
-    "httpx>=0.28.1",
-    "ddgs>=9.14.4",
+    "piper-tts>=1.9.2",
+    "pyyaml>=6.0.5",
+    "httpx>=0.29.0",
+    "ddgs>=9.16.1",
     # Transitive via httpx, pinned to a security floor: CVE-2026-71554 in h2 4.4.0.
     # A transitive dependency is still ours - nobody attacking this cares which line
     # of the lock file invited the library in.
     "h2>=4.4.1",
-    "yt-dlp>=2026.7.4",
+    "yt-dlp>=2026.12.12",
     # The microphone gate. The -wheels build is the same library with Windows binaries;
     # plain webrtcvad needs a C compiler, and it was never declared at all.
     "webrtcvad-wheels>=2.0.14",
     # Searching your notes (nimbus/rag.py). Undeclared until 0.1.0: they only arrived
     # as passengers of the training packages.
     "scipy>=1.13",
-    "scikit-learn>=1.5",
+    "scikit-learn>=1.9.1",
     # Hands (computer use). uiautomation is a thin pure-Python wrapper over Windows UI
     # Automation (Apache-2.0); Pillow draws the ghost cursor.
     "uiautomation>=2.0.20; sys_platform == 'win32'",
     "pillow>=10",
     # webrtcvad/silero still import pkg_resources, which setuptools 81 removed - the
     # endpointing test failed on a clean venv for exactly that reason.
-    "setuptools<81",
+    "setuptools<85",
     # The default persona voice is Kokoro, and it was not declared - a fresh venv
     # silently fell back to Piper. MIT; the model files live in models/.
     "kokoro-onnx>=0.4",
-    "onnxruntime>=1.20",
+    "onnxruntime>=1.32.0",
     # The skills bridge (nimbus/skills_bridge.py): any MCP server's tools, gated.
     "mcp>=2.0",
 ]
@@ -47,15 +47,15 @@ dependencies = [
 # Fine-tuning the local model (docs/TRAINING.md). Pulls torch, which on its own is
 # bigger than all of Nimbus, so nobody who only wants to talk to it pays for it.
 #   uv sync --extra training
-training = ["datasets>=5.0.1", "kaggle>=2.2.4", "peft>=0.20.0", "trl>=1.9.2",
-            "bitsandbytes>=0.50.0", "accelerate>=1.14.0", "pyarrow>=17"]
+training = ["datasets>=5.2.0", "kaggle>=2.2.5", "peft>=0.22.0", "trl>=1.20.0",
+            "bitsandbytes>=0.51.0", "accelerate>=1.16.0", "pyarrow>=27.0.0"]
 
 # Windows + NVIDIA only. ctranslate2 (faster-whisper's backend) links cuBLAS and
 # cuDNN at runtime; without these, STT silently falls back to CPU, which measured
 # 1.5s cold and degraded past 7s under sustained load. Install with:
 #   uv sync --extra cuda        (install.ps1 does this when it finds an NVIDIA GPU)
 # scripts/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
-cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
+cuda = ["nvidia-cublas-cu12>=12.9.3.13", "nvidia-cudnn-cu12>=9.29.0.40"]
 
 # Vocal affect (P9/S1). Optional because it pulls torch, which is larger than the
 # entire rest of Nimbus, and the feature is OFF by default. Nothing here is required
@@ -71,14 +71,14 @@ cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
 # The venv here runs 3.11 and resolved to 5.14.1, so this machine was never exposed.
 # Anyone installing on 3.12 would have been, silently - found by trivy, not by anything
 # failing. Caught before the repo went public rather than after.
-affect = ["funasr>=1.2", "modelscope>=1.20", "torch>=2.2", "torchaudio>=2.2",
-          "transformers>=5.5.0"]
+affect = ["funasr>=1.4.30", "modelscope>=1.40.3", "torch>=2.16.0", "torchaudio>=2.11.1",
+          "transformers>=5.27.1"]
 
 # LiveKit Agents (nimbus_livekit.py): semantic end-of-turn detection and phone/browser
 # reach. Framework Apache-2.0; the turn-detector MODEL is LiveKit Model License - usable
 # only inside LiveKit Agents, which is the only place Nimbus uses it.
 #   uv pip install -e ".[livekit]"
-livekit = ["livekit-agents[silero,turn-detector]>=1.9"]
+livekit = ["livekit-agents[silero,turn-detector]>=1.9.6"]
 
 [tool.uv]
 python-preference = "managed"
