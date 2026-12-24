@@ -82,7 +82,7 @@ def main() -> int:
 
     voice_path = MODELS / os.environ.get("SMOKE_TTS_VOICE", "en_US-lessac-medium.onnx")
     if not voice_path.exists():
-        console.print(f"[red]Piper voice missing: {voice_path} — run ./setup.ps1[/red]")
+        console.print(f"[red]Piper voice missing: {voice_path} — see docs/DEVELOPING.md[/red]")
         return 1
 
     # ---- load models (excluded from the latency budget) ----

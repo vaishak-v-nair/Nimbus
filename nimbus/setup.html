@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Nimbus</title>
+<style>
+/* The sky clears as setup gets done: --fog falls from 1 to 0, one part per finished
+   step, and nothing else on the page moves by itself. Fonts are the ones Windows ships,
+   because this page may not load anything from the internet. */
+:root {
+  --ink:#12283d; --soft:#4a6078; --line:#c3d0dc; --sheet:#f6f9fb;
+  --sky-top:#2f72b8; --sky-low:#a9cfec; --overcast:#aebdca; --sun:#f7bf3a;
+  --good:#1c7048; --bad:#a83232; --fog:1;
+}
+* { box-sizing:border-box; margin:0; }
+body { min-height:100vh; display:grid; grid-template-columns:minmax(300px,5fr) 7fr;
+  color:var(--ink); background:var(--sheet);
+  font:16px/1.55 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+h1,h2,button { font-family:Bahnschrift,"Segoe UI Variable Display","Segoe UI",sans-serif; }
+
+.sky { position:sticky; top:0; height:100vh; overflow:hidden; padding:48px 44px;
+  background:linear-gradient(var(--sky-top),var(--sky-low)); }
+.sky::before { content:""; position:absolute; inset:0; background:var(--overcast);
+  opacity:calc(var(--fog)*.94); transition:opacity 1.6s ease; }
+.sky h1 { position:relative; max-width:9em; font-size:clamp(34px,4.2vw,58px);
+  font-weight:600; font-stretch:88%; line-height:1.04; letter-spacing:-.015em; }
+.sky p { position:relative; max-width:25em; margin-top:18px; }
+.sky svg { position:absolute; left:-6%; bottom:-3%; width:112%; }
+.sun { fill:var(--sun); transform:translateY(calc(var(--fog)*230px)); transition:transform 1.6s ease; }
+.cloud { fill:#fff; transform-origin:50% 100%;
+  transform:scale(calc(1 + var(--level,0)*.12)); transition:transform .09s linear; }
+
+main { padding:52px clamp(24px,6vw,88px) 72px; max-width:820px; }
+.step { padding:26px 0 30px; border-bottom:1px solid var(--line); }
+.step:last-of-type { border:0; }
+.step h2 { font-size:25px; font-weight:600; line-height:1.2; }
+.step h2 span { color:var(--soft); margin-right:.45em; }
+.step p { margin-top:8px; max-width:62ch; }
+.quiet { color:var(--soft); }
+.row { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; align-items:center; }
+label.field { display:block; margin-top:16px; font-weight:600; }
+input[type=password] { flex:1 1 260px; height:44px; padding:0 13px; font:inherit; color:inherit;
+  background:#fff; border:1px solid #8a9cae; border-radius:6px; }
+button { height:44px; padding:0 20px; font-size:16.5px; font-weight:600; color:#fff;
+  background:var(--ink); border:0; border-radius:6px; cursor:pointer; }
+button:hover:not(:disabled) { background:#21466a; }
+button:disabled { background:#d5dee6; color:#5a6d80; cursor:default; }
+button.go { height:54px; padding:0 30px; font-size:20px; color:var(--ink); background:var(--sun); }
+button.go:hover:not(:disabled) { background:#ffce5c; }
+button.go:disabled { background:#d5dee6; color:#5a6d80; }
+:focus-visible { outline:3px solid var(--sky-top); outline-offset:2px; }
+a { color:#1f5f9f; }
+.say { min-height:1.55em; margin-top:12px; }
+.say.good { color:var(--good); } .say.bad { color:var(--bad); }
+.heard { font-size:21px; line-height:1.35; }
+progress { width:100%; height:10px; margin-top:16px; accent-color:var(--sky-top); }
+details { margin-top:18px; } summary { cursor:pointer; }
+.opt { display:grid; grid-template-columns:22px 1fr; gap:4px 12px; margin-top:16px; max-width:62ch; }
+.opt input { width:19px; height:19px; margin-top:3px; accent-color:var(--ink); }
+.opt b { font-weight:600; } .opt small { grid-column:2; font-size:14.5px; color:var(--soft); }
+[hidden] { display:none !important; }
+@media (max-width:820px) {
+  body { display:block; } .sky { position:relative; height:330px; padding:28px 24px; }
+  main { padding:16px 24px 56px; }
+}
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<section class="sky">
+  <h1 id="title">Let&rsquo;s get Nimbus talking</h1>
+  <p id="lead">A free key, one download, and a quick hello.</p>
+  <svg viewBox="0 0 560 330" aria-hidden="true">
+    <circle class="sun" cx="418" cy="92" r="58"/>
+    <g class="cloud"><circle cx="30" cy="262" r="82"/><circle cx="176" cy="184" r="104"/>
+      <circle cx="318" cy="212" r="84"/><circle cx="440" cy="268" r="66"/><circle cx="540" cy="292" r="60"/>
+      <rect x="-60" y="262" width="680" height="80"/></g>
+  </svg>
+</section>
+
+<main>
+  <section class="step">
+    <h2><span>1</span>Give it something to think with</h2>
+    <p>Nimbus uses free AI services through your own key. Groq is the fastest, and needs no
+      card. <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">Get a free Groq key</a>,
+      then paste it here.</p>
+    <p id="local" hidden>You also have a local model that Nimbus can use, so this step is optional.</p>
+    <form data-key="groq"><label class="field" for="k-groq">Groq key</label>
+      <div class="row"><input id="k-groq" type="password" autocomplete="off" spellcheck="false">
+        <button>Check and save</button></div><p class="say" role="status"></p></form>
+    <details><summary>Add a spare, for when Groq is busy</summary>
+      <form data-key="google"><label class="field" for="k-google">Google AI Studio key</label>
+        <p class="quiet"><a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get a free Google key</a></p>
+        <div class="row"><input id="k-google" type="password" autocomplete="off" spellcheck="false">
+          <button>Check and save</button></div><p class="say" role="status"></p></form>
+      <form data-key="openrouter"><label class="field" for="k-openrouter">OpenRouter key</label>
+        <p class="quiet"><a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">Get a free OpenRouter key</a></p>
+        <div class="row"><input id="k-openrouter" type="password" autocomplete="off" spellcheck="false">
+          <button>Check and save</button></div><p class="say" role="status"></p></form>
+    </details>
+    <p class="quiet">Your voice is turned into text on this PC, and recordings never leave it. The
+      text of what you ask goes to the service whose key you add.</p>
+  </section>
+
+  <section class="step">
+    <h2><span>2</span>Download its voice and hearing</h2>
+    <p>Both run on this PC, so there is no daily limit on speech.</p>
+    <progress id="bar" max="1" value="0" aria-label="Download" hidden></progress>
+    <div class="row"><button id="fetch">Download</button></div>
+    <p class="say" id="fetch-say" role="status"></p>
+  </section>
+
+  <section class="step">
+    <h2><span>3</span>Say hello</h2>
+    <p>Microphone: <b id="mic"></b><br>Speakers: <b id="spk"></b></p>
+    <div class="row"><button id="speak" disabled>Play its voice</button>
+      <button id="hear" disabled>Listen to me</button></div>
+    <p class="say" id="hear-say" role="status"></p>
+  </section>
+
+  <section class="step">
+    <h2><span>4</span>Choose what it may do</h2>
+    <label class="opt"><input type="checkbox" id="hands"><b>Click and type for me</b>
+      <small>You see every move. It stops when you touch the mouse, and asks before sending,
+        deleting or paying. To work, it sends the names of buttons and text in the window it
+        is using to the AI service.</small></label>
+    <label class="opt"><input type="checkbox" id="memory"><b>Use what it remembers about me</b>
+      <small>A few remembered facts that fit your question are sent along with it. Off: it still
+        remembers, but answers that come from the AI service will not know.</small></label>
+    <label class="opt"><input type="checkbox" id="autostart"><b>Start when I sign in to Windows</b></label>
+    <div class="row" style="margin-top:28px"><button class="go" id="go" disabled>Start Nimbus</button></div>
+    <p class="say" id="go-say" role="status"></p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id), TOKEN = location.hash.slice(1);
+let heard = false, busy = false, over = false, last = null;
+
+async function api(path, body) {
+  const o = { headers: { "X-Nimbus-Setup": TOKEN } };
+  if (body) { o.method = "POST"; o.body = JSON.stringify(body); }
+  let r;
+  try { r = await fetch("/api/" + path, o); }
+  catch { throw new Error("Setup has closed. Run Nimbus setup again."); }
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.message || "That did not work.");
+  return d;
+}
+function say(el, text, kind) { el.textContent = text; el.className = "say " + (kind || ""); }
+const mb = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.round(n / 1e6) + " MB";
+
+function draw(s) {
+  last = s;
+  const brain = s.local || Object.values(s.keys).some(Boolean), d = s.download, got = d.state === "done";
+  $("local").hidden = !s.local;
+  for (const f of document.querySelectorAll("form[data-key]")) {
+    const i = f.querySelector("input");
+    i.placeholder = s.keys[f.dataset.key] ? "Saved. Paste a new one to replace it" : "Paste the key";
+  }
+  $("bar").hidden = d.state !== "running";
+  if (d.total) $("bar").value = d.done / d.total;
+  $("fetch").hidden = got || d.state === "running";
+  $("fetch").textContent = d.state === "failed" ? "Try again" : "Download";
+  if (got) say($("fetch-say"), "Downloaded.", "good");
+  else if (d.state === "running") say($("fetch-say"), mb(d.done) + " of about " + mb(d.total));
+  else if (d.state === "failed") say($("fetch-say"), d.error, "bad");
+  $("mic").textContent = s.microphone || "none found. Plug one in, then run setup again.";
+  $("spk").textContent = s.speakers || "none found";
+  $("speak").disabled = busy || !got || !s.speakers;
+  $("hear").disabled = busy || !got || !s.microphone;
+  $("go").disabled = busy || !brain || !got;
+  const root = document.documentElement.style;
+  root.setProperty("--fog", 1 - (brain + got + heard) / 3);
+  root.setProperty("--level", Math.min(1, s.level * 2));
+  if (!busy && !over) say($("go-say"), brain && got ? "" :
+    !brain ? "Add a key in step 1 first." : "Finish the download in step 2 first.");
+}
+async function poll(first) {
+  if (over) return;
+  try {
+    const s = await api("status");
+    if (first) { $("hands").checked = s.hands; $("memory").checked = s.memory; $("autostart").checked = s.autostart; }
+    draw(s);
+  } catch (e) { over = true; say($("go-say"), e.message, "bad");
+    document.querySelectorAll("button").forEach(b => b.disabled = true); return; }
+  setTimeout(poll, busy ? 120 : 1000);
+}
+async function during(el, text, work) {
+  busy = true; say(el, text); if (last) draw(last);
+  try { await work(); } catch (e) { say(el, e.message, "bad"); }
+  busy = false; if (last && !over) draw(last);
+}
+
+for (const f of document.querySelectorAll("form[data-key]")) f.onsubmit = async e => {
+  e.preventDefault();
+  const i = f.querySelector("input"), b = f.querySelector("button"), p = f.querySelector(".say");
+  b.disabled = true; say(p, "Checking the key");
+  try {
+    const r = await api("key", { provider: f.dataset.key, key: i.value });
+    say(p, r.ok ? r.message + " Saved." : r.message, r.ok ? "good" : "bad");
+    if (r.ok) i.value = "";
+  } catch (err) { say(p, err.message, "bad"); }
+  b.disabled = false;
+};
+$("fetch").onclick = () => api("fetch", {}).catch(e => say($("fetch-say"), e.message, "bad"));
+$("speak").onclick = () => during($("hear-say"), "Speaking. The first time takes a moment.",
+  async () => { await api("speak", {}); say($("hear-say"), "Did you hear it? Now let it hear you."); });
+$("hear").onclick = () => during($("hear-say"), "Listening. Say something, such as “What’s the weather like today?”",
+  async () => {
+    const r = await api("hear", {}), p = $("hear-say");
+    if (r.ok) { heard = true; say(p, "I heard: “" + r.heard + "”", "good heard"); }
+    else say(p, r.message + (r.heard ? " I heard: “" + r.heard + "”" : ""), "bad");
+  });
+for (const id of ["hands", "memory", "autostart"]) $(id).onchange = async e => {
+  try { await api("options", { [id]: e.target.checked }); say($("go-say"), ""); }
+  catch (err) { e.target.checked = !e.target.checked; say($("go-say"), err.message, "bad"); }
+};
+$("go").onclick = async () => {
+  busy = true; $("go").disabled = true;
+  try {
+    await api("finish", { start: true }); over = true;
+    document.documentElement.style.setProperty("--fog", 0);
+    $("title").textContent = "Say “Hey Nimbus”";
+    $("lead").textContent = "It takes about a minute to wake up the first time, then says hello.";
+    say($("go-say"), "Nimbus is starting. You can close this page.", "good");
+    document.querySelectorAll("main button, main input").forEach(b => b.disabled = true);
+  } catch (e) { busy = false; say($("go-say"), e.message, "bad"); }
+};
+poll(true);
+</script>
+</body>
+</html>

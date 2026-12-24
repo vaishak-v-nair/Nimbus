@@ -15,7 +15,7 @@ Windows-first. Python. Nothing here needs a credit card.
 | | |
 |---|---|
 | **Talks** | wake word, continuous listening, barge-in, echo cancellation — in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`) |
-| **Acts** | 42 tools across 8 packs — PC control, **hands** (computer use), notes and reminders, web, media, background jobs, code — plus any MCP server you bridge in |
+| **Acts** | 45 tools across 7 packs — PC control, **hands** (computer use), notes and reminders, web, media, background jobs, code — plus any MCP server you bridge in |
 | **Thinks** | multi-step tool chaining, persistent memory, task-aware model routing |
 | **Remembers** | facts, preferences, and how you have been lately — across sessions |
 | **Improves itself** | reads its own execution traces, proposes config edits, gates them on benchmarks |
@@ -32,26 +32,30 @@ safety             20/20 blocked, 11/11 fake confirmations rejected
 cost               $0              enforced by config, proven by a ledger
 ```
 
-## Quick start
+## Install
 
-```powershell
-./setup.ps1                       # env, TTS voice, .env skeleton
-# put a free GROQ_API_KEY in .env  — https://console.groq.com
-uv run scripts/preflight.py       # is every route actually reachable?
-uv run nimbus_live.py             # say "Hey Nimbus"
+Windows 10 or 11, 64-bit, with about 4 GB free.
+
+1. [Download Nimbus](https://github.com/vaishak-v-nair/Nimbus/archive/refs/heads/main.zip),
+   right-click the zip and choose **Extract All**.
+2. Double-click **Install Nimbus**. Windows may say the publisher is unknown: Nimbus is not
+   code-signed yet. Everything it does is readable in [install.ps1](install.ps1).
+3. A setup page opens. Add a free [Groq key](https://console.groq.com/keys), download the
+   voice, and say hello.
+
+Then say *"Hey Nimbus"*. No administrator rights are needed.
+
+```
+nimbus             start it
+nimbus stop        close it
+nimbus setup       keys, voice, microphone test
+nimbus doctor      find out why something is not working
+nimbus autostart on
+nimbus update
+nimbus uninstall   asks whether to keep your notes and memory
 ```
 
-Optional keys, each free and each making it more resilient rather than more capable:
-[NVIDIA NIM](https://build.nvidia.com), [Google AI Studio](https://aistudio.google.com/apikey),
-[OpenRouter](https://openrouter.ai/keys), [Ollama Cloud](https://ollama.com). Every task
-class routes across **three independent providers plus a local floor**, so any one of
-them disappearing changes nothing.
-
-Run it always-on:
-
-```powershell
-uv run nimbus_service.py --install    # start at login, restart on crash
-```
+From source: clone, install [uv](https://docs.astral.sh/uv/), then run `./nimbus.cmd`.
 
 ## Hands — computer use you can watch
 
@@ -94,7 +98,7 @@ servers. Their tools are confirm-class unless you mark them safe.
 ## Verify it
 
 ```powershell
-uv run scripts/verify_all.py          # 11 offline checks, ~15s, no keys needed
+uv run scripts/verify_all.py          # 31 offline checks, a few minutes, no keys needed
 uv run scripts/verify_all.py --live   # plus real providers
 ```
 
@@ -124,7 +128,9 @@ Voice is a lossy channel and a misheard word should never cost you a file.
   every path is resolved before containment is checked, so `..`, symlinks and absolute
   paths all fail the same way.
 - Every execution is appended to an audit log.
-- Personal data — your speech, your notes, your memory store — stays on the machine.
+- Recordings, notes and the memory store stay on the machine. The **text** of what you
+  ask goes to the online model, with the few remembered facts that fit it; turn those off in
+  setup (`NIMBUS_SHARE_MEMORY=0`). Nimbus itself collects nothing: no telemetry, no account.
   Declaring a workspace narrows that deliberately and says so.
 
 ## Layout

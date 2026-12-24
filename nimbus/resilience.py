@@ -40,6 +40,11 @@ LOCK = ROOT / "data" / "nimbus.lock"
 log = logging.getLogger("nimbus.resilience")
 
 
+# Exit code of a Nimbus that found another one already running. The supervisor must not
+# treat it as a crash: it would retry every five minutes for as long as the other lives.
+ALREADY_RUNNING = 3
+
+
 class AlreadyRunning(RuntimeError):
     pass
 
@@ -196,8 +201,8 @@ def supervise(argv: list[str], *, backoff: Backoff | None = None,
             return 0
         ran = time.time() - started
         b.ran_for(ran)
-        if rc == 0:
-            return 0
+        if rc in (0, ALREADY_RUNNING):
+            return rc
         restarts += 1
         if max_restarts and restarts > max_restarts:
             log.warning("giving up after %d restarts", restarts)

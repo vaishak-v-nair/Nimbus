@@ -228,14 +228,16 @@ def main() -> int:
     # ONE Nimbus per machine. Started from the tray and again from a terminal, two
     # processes fight over the microphone and write to the same SQLite files; on
     # Windows the loser usually just goes deaf, silently.
-    from nimbus.resilience import AlreadyRunning, SingleInstance, due_reminders_on_boot
+    from nimbus.lifecycle import StopRequest
+    from nimbus.resilience import (ALREADY_RUNNING, AlreadyRunning, SingleInstance,
+                                   due_reminders_on_boot)
 
     lock = SingleInstance()
     try:
         lock.acquire()
     except AlreadyRunning as e:
         console.print(f"[yellow]{e}[/yellow]")
-        return 1
+        return ALREADY_RUNNING
 
     import smoke_test as st
     st.QUIET = True          # silence per-utterance STT logging
@@ -283,8 +285,7 @@ def main() -> int:
 
     if args.hud:
         port = hud.start()
-        console.print(f"[dim]HUD serving on 127.0.0.1:{port} — run the window with "
-                      f"`cd hud && npm run tauri dev`[/dim]")
+        console.print(f"[dim]HUD serving on 127.0.0.1:{port}[/dim]")
 
     hello = agent.greeting() or "I'm here."
 
@@ -306,6 +307,7 @@ def main() -> int:
     # Spoken lifecycle: "go to sleep" parks it, "wake up" / "hey Nimbus" revives it.
     # Distinct from the follow-up window - sleep is chosen, not timed out.
     asleep = False
+    stop = StopRequest()             # `nimbus stop`, which has no Ctrl-C to press
     if not args.always_on:
         console.print(f"[dim]Say \"Hey Nimbus\" to get its attention, \"go to sleep\" "
                       f"to park it. It stays awake for {args.follow_up_s:.0f}s "
@@ -313,6 +315,8 @@ def main() -> int:
 
     try:
         while True:
+            if stop:
+                raise KeyboardInterrupt
             if args.push_to_talk:
                 ear.mute(True)
                 console.input("[dim]press Enter to speak...[/dim]")
@@ -327,7 +331,7 @@ def main() -> int:
                 last_spoke_at = time.time()
 
             hud.set(status="idle", awake=(time.time() - last_spoke_at) < args.follow_up_s)
-            audio = ear.listen(interrupt=lambda: not scheduler.out.empty())
+            audio = ear.listen(interrupt=lambda: not scheduler.out.empty() or bool(stop))
             if audio is None or len(audio) < SR // 3:
                 continue
 

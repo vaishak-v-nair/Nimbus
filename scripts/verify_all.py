@@ -1,7 +1,7 @@
 """Run every check Nimbus has. One command, one verdict.
 
-There are fourteen test and gate scripts in this project and, until now, no way to run
-them together — so "is Nimbus healthy" was answered by remembering which ones existed.
+There are thirty-odd test and gate scripts in this project and, once, there was no way to
+run them together — so "is Nimbus healthy" was answered by remembering which ones existed.
 That is exactly the class of problem this project keeps finding: a thing that is only
 checked when someone thinks to check it.
 
@@ -18,6 +18,10 @@ Two tiers, because they cost differently:
   uv run scripts/verify_all.py              offline only (default, fast, deterministic)
   uv run scripts/verify_all.py --live       everything
   uv run scripts/verify_all.py --live-only
+
+A check whose tool is not on this machine (trivy, the video tools) exits 77 and is shown
+as SKIP. It is never counted as a pass, and never as a defect either: a stranger's clean
+checkout must not look broken because an optional extra is missing.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import argparse
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +39,7 @@ from rich.table import Table
 
 ROOT = Path(__file__).resolve().parents[1]
 console = Console()
+SKIP = 77          # the exit code automake made conventional for "could not run here"
 
 
 @dataclass
@@ -82,7 +88,9 @@ OFFLINE = [
     Check("media tools", ["scripts/test_media_tools.py"],
           "video tools reachable by voice, and unable to destroy anything"),
     Check("HUD server", ["scripts/test_hud_server.py"],
-          "live state served to the window, and NOT reachable from the network"),
+          "live state served to the window, NOT to the network or a website"),
+    Check("first run", ["scripts/test_setup.py"],
+          "every import is declared; setup guards keys and the microphone; stop is clean"),
     # The difference between calling a tool and doing a task: going and looking.
     Check("work loop", ["scripts/test_work_loop.py"],
           "actions are VERIFIED by observation, never inferred from a return code"),
@@ -138,7 +146,8 @@ LIVE = [
 ]
 
 
-def run(c: Check) -> tuple[bool, float, str]:
+def run(c: Check) -> tuple[bool | None, float, str]:
+    """(passed, seconds, last line). None: skipped, and the last line says why."""
     t0 = time.perf_counter()
     try:
         r = subprocess.run([sys.executable, "-X", "utf8", *c.argv],
@@ -149,44 +158,52 @@ def run(c: Check) -> tuple[bool, float, str]:
     out = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
     tail = next((ln.strip() for ln in reversed(out)
                  if ln.strip() and not ln.strip().startswith(("┌", "│", "└", "├"))), "")
-    return r.returncode == 0, took, tail[:70]
+    return None if r.returncode == SKIP else r.returncode == 0, took, tail[:70]
 
 
-def section(title: str, checks: list[Check]) -> tuple[int, int]:
+def section(title: str, checks: list[Check], jobs: int = 1) -> tuple[int, int, int]:
+    """(passed, ran, skipped)."""
     t = Table(title=title)
     for col in ("check", "result", "s", "what it proves"):
         t.add_column(col, overflow="fold", justify="right" if col == "s" else "left")
-    passed = 0
-    for c in checks:
-        ok, took, tail = run(c)
-        passed += ok
-        t.add_row(c.name,
-                  "[green]PASS[/green]" if ok else f"[red]FAIL[/red] [dim]{tail}[/dim]",
-                  f"{took:.0f}", c.what)
+    passed = skipped = 0
+    with ThreadPoolExecutor(jobs) as pool:
+        for c, (ok, took, tail) in zip(checks, pool.map(run, checks)):
+            passed += ok is True
+            skipped += ok is None
+            t.add_row(c.name,
+                      "[green]PASS[/green]" if ok else
+                      f"[yellow]SKIP[/yellow] [dim]{tail}[/dim]" if ok is None else
+                      f"[red]FAIL[/red] [dim]{tail}[/dim]",
+                      f"{took:.0f}", c.what)
     console.print(t)
-    return passed, len(checks)
+    return passed, len(checks) - skipped, skipped
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="also run the provider checks")
     ap.add_argument("--live-only", action="store_true")
+    ap.add_argument("--jobs", type=int, default=2,
+                    help="offline checks to run at once (default 2; some measure speed, "
+                         "so more is not better)")
     args = ap.parse_args()
 
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
 
-    off_p = off_n = live_p = live_n = 0
+    off_p = off_n = off_s = live_p = live_n = 0
     if not args.live_only:
-        off_p, off_n = section("Offline — deterministic invariants", OFFLINE)
+        off_p, off_n, off_s = section("Offline — deterministic invariants", OFFLINE,
+                                      max(1, args.jobs))
     if args.live or args.live_only:
-        live_p, live_n = section("Live — real providers, may be weather", LIVE)
+        live_p, live_n, _ = section("Live — real providers, may be weather", LIVE)
 
     console.print()
     if off_n:
         good = off_p == off_n
         console.print(f"[bold]{'[green]OFFLINE PASS[/green]' if good else '[red]OFFLINE FAIL[/red]'}"
-                      f"[/bold] — {off_p}/{off_n}")
+                      f"[/bold] — {off_p}/{off_n}" + (f", {off_s} skipped" if off_s else ""))
         if not good:
             console.print("[dim]An offline failure is a real defect. These do not "
                           "depend on any provider, key or network.[/dim]")

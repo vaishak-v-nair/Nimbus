@@ -26,6 +26,9 @@ from rich.table import Table
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # so `from nimbus import ...` works when run as a script
+from nimbus import assets  # noqa: E402
+
+assets.use_local_cache()     # before faster_whisper, which reads the location once
 MODELS = ROOT / "models"
 SAMPLE_RATE = 16_000
 RECORD_SECONDS = float(os.environ.get("SMOKE_RECORD_SECONDS", "6"))
@@ -40,8 +43,9 @@ PRIME_SECONDS = float(os.environ.get("SMOKE_PRIME_SECONDS", "0.4"))
 # multilingual Whisper: the .en models cannot hear Indian languages at all.
 # large-v3-turbo is the multilingual model with real Indic accuracy at int8 (~1.6GB).
 STT_LANG = os.environ.get("NIMBUS_LANG", "en").lower()
-STT_MODEL = os.environ.get("SMOKE_STT_MODEL",
-                           "medium.en" if STT_LANG == "en" else "large-v3-turbo")
+# Without a usable NVIDIA card, medium.en takes many seconds a sentence on a processor,
+# so assets.ears_model() picks a smaller one there. SMOKE_STT_MODEL overrides.
+STT_MODEL = assets.ears_model()
 STT_BEAM = int(os.environ.get("SMOKE_STT_BEAM", "5"))
 # Live mode calls transcribe() on every VAD trigger, including false ones. Printing
 # the model banner and an empty "Heard:" for each buried the actual conversation.
@@ -675,7 +679,7 @@ def speak(text: str) -> None:
         try:
             render, sr = _load_voice("en_US-lessac-medium")
         except Exception:  # noqa: BLE001
-            console.print("[yellow]TTS skipped: run setup.ps1 to download a voice[/yellow]")
+            console.print("[yellow]TTS skipped: run `nimbus setup` to download a voice[/yellow]")
             return
 
     # Sentence-level streaming: synthesize the FIRST sentence, start playing it, then

@@ -1,0 +1,29 @@
+# Push a tag such as v0.1.0 and this checks it, builds it, and leaves a DRAFT release.
+# Nobody gets it until a person reads the draft and presses Publish.
+name: release
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+env: { PYTHONUTF8: "1" }
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: checks
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.11" }
+      - name: Build the window
+        working-directory: hud
+        run: |
+          npm ci
+          npx tauri build --bundles none
+      - run: python scripts/make_release.py --tag "$env:GITHUB_REF_NAME" --window "hud/src-tauri/target/release/Nimbus HUD.exe"
+      - run: gh release create "$env:GITHUB_REF_NAME" --draft --title "Nimbus $env:GITHUB_REF_NAME" --notes-file dist/NOTES.md dist/nimbus-windows.zip dist/SHA256SUMS
+        env: { GH_TOKEN: "${{ github.token }}" }

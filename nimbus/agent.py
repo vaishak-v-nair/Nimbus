@@ -50,6 +50,17 @@ LOCAL_ONLY = {"search_notes", "search_brain", "list_reminders", "find_file"}
 # mode - the exact bug the split existed to prevent.
 TOOL_MARKER = "<<<TOOLS>>>"
 
+def shares_memory() -> bool:
+    """May the few remembered facts that fit a question be sent along with it?
+
+    They make answers personal, and they do leave this PC when the model is online. That
+    is the person's decision: the setup page asks, and NIMBUS_SHARE_MEMORY=0 is "no".
+    """
+    import os
+
+    return os.environ.get("NIMBUS_SHARE_MEMORY", "1") != "0"
+
+
 def load_persona(name: str | None = None) -> tuple[str, str]:
     """Build the system prompt from config/personas.yaml. Returns (prompt, tts_voice).
 
@@ -246,7 +257,7 @@ class Agent:
         # Only the lines relevant to THIS utterance are injected - never the whole
         # store. Cheaper, and a model ignores one true fact buried in fifty irrelevant
         # ones. Memory text is Class L, so this is the only place it may appear.
-        if self._memory_context:
+        if self._memory_context and shares_memory():
             system = f"{system}\n\n{self._memory_context}"
         # Vocal affect (P9/S1) arrives as an instruction about DELIVERY and nothing
         # else. It never names an emotion, never mentions that anything was measured,
@@ -693,6 +704,9 @@ class Agent:
             user_name = (self.memory.name() or "").lower()
             facts = self.memory.core_facts()
             personal = any(kw in q for kw in ("my name", "i am", "me", "my "))
+            if ((user_name and user_name in q) or personal) and not shares_memory():
+                return ("That subject is the person you are talking to, not an encyclopaedia "
+                        "topic. They have chosen not to share what is remembered about them.")
             if (user_name and user_name in q) or personal:
                 known = "; ".join(f.text for f in facts) or "nothing recorded yet"
                 return (f"That subject is the person you are talking to, not an "

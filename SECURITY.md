@@ -25,9 +25,11 @@ no tool or model writes credential material anywhere.
 - Checked here: history scan for provider key prefixes across recent commits — the
   only match is a labeled fake in the paid-gate test
 
-## 3. What you say to Nimbus stays on this machine
+## 3. Recordings, notes and memory are stored only on this machine
 
-Utterances, recordings, the trace database, memory, and notes are Class L:
+The text of a request goes to the online model that answers it, with the few remembered
+facts that fit it (`NIMBUS_SHARE_MEMORY=0` stops the facts). The stores themselves do not:
+utterances, recordings, the trace database, memory, and notes are Class L:
 `data/`, `recordings/`, `Nimbus Intelligence/` are gitignored and never published.
 Results of `LOCAL_ONLY` tools (file contents, screenshots) are spoken directly and
 never re-enter a hosted model's prompt. Third-party code stays in `quarantine/`
@@ -59,7 +61,8 @@ Media outputs never overwrite an existing file.
 ## 6. The HUD serves this machine only
 
 The status server binds 127.0.0.1 exclusively. It is never reachable from the
-network, and that is asserted by a test, not assumed from a default.
+network, nor readable by a website open in the browser (`nimbus/localweb.py`). Both are
+asserted by a test, not assumed from a default.
 
 - Proved: `scripts/test_hud_server.py`
 

@@ -18,9 +18,9 @@ SQLite with FTS5, no embeddings. The design doc's decision stands: full-text fir
 vectors only if recall measurably fails (>=15% miss over 100 labelled attempts). FTS5
 costs nothing, needs no model, and survives a laptop closing mid-sentence.
 
-PRIVACY: this is Class L data. It never leaves the machine and never enters a hosted
-prompt wholesale - only the few lines relevant to the current utterance, which is both
-safer and cheaper than shipping a life story every turn.
+PRIVACY: this is Class L data. The store never leaves the machine. The few lines relevant
+to the current utterance DO go with it to the online model, unless the person turned that
+off (NIMBUS_SHARE_MEMORY=0, see agent.shares_memory).
 """
 
 from __future__ import annotations

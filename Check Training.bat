@@ -7,13 +7,13 @@ echo ============================================================
 echo    NIMBUS TRAINING  -  live status
 echo ============================================================
 echo.
-type "E:\PA\data\nimbus_dataset\TRAINING_STATUS.txt" 2>nul
+type "%~dp0data\nimbus_dataset\TRAINING_STATUS.txt" 2>nul
 echo.
 echo ------------------------------------------------------------
 echo  CURRENT PROGRESS
 echo ------------------------------------------------------------
 powershell -NoProfile -Command ^
-  "$sft='E:\PA\data\training_logs\sft.log'; $dpo='E:\PA\data\training_logs\dpo.log';" ^
+  "$sft='%~dp0data\training_logs\sft.log'; $dpo='%~dp0data\training_logs\dpo.log';" ^
   "$f = if (Test-Path $dpo) { $dpo } else { $sft };" ^
   "if (Test-Path $f) {" ^
   "  $round = if ($f -eq $dpo) {'DPO round'} else {'SFT round'};" ^
@@ -30,7 +30,7 @@ powershell -NoProfile -Command ^
   "$g = & 'C:\Windows\System32\nvidia-smi.exe' --query-gpu=utilization.gpu,memory.used --format=csv,noheader 2>$null;" ^
   "if ($g) { Write-Host \"  GPU: $g\" }"
 echo.
-findstr /C:"RESULT:" "E:\PA\data\nimbus_dataset\TRAINING_STATUS.txt" >nul 2>&1
+findstr /C:"RESULT:" "%~dp0data\nimbus_dataset\TRAINING_STATUS.txt" >nul 2>&1
 if %errorlevel%==0 (
   echo ============================================================
   echo    RUN COMPLETE - see RESULT above

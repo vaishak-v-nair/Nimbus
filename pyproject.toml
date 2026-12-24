@@ -1,6 +1,6 @@
 [project]
 name = "nimbus"
-version = "0.0.1"
+version = "0.1.0"
 description = "Nimbus: Windows-first, router-first personal voice assistant at $0. Wake word: Hey Nimbus"
 readme = "README.md"
 # 3.12 pin: faster-whisper/ctranslate2 and onnxruntime wheels lag the newest CPython
@@ -21,12 +21,13 @@ dependencies = [
     # of the lock file invited the library in.
     "h2>=4.4.1",
     "yt-dlp>=2026.7.4",
-    "datasets>=5.0.1",
-    "kaggle>=2.2.4",
-    "peft>=0.20.0",
-    "trl>=1.9.2",
-    "bitsandbytes>=0.50.0",
-    "accelerate>=1.14.0",
+    # The microphone gate. The -wheels build is the same library with Windows binaries;
+    # plain webrtcvad needs a C compiler, and it was never declared at all.
+    "webrtcvad-wheels>=2.0.14",
+    # Searching your notes (nimbus/rag.py). Undeclared until 0.1.0: they only arrived
+    # as passengers of the training packages.
+    "scipy>=1.13",
+    "scikit-learn>=1.5",
     # Hands (computer use). uiautomation is a thin pure-Python wrapper over Windows UI
     # Automation (Apache-2.0); Pillow draws the ghost cursor.
     "uiautomation>=2.0.20; sys_platform == 'win32'",
@@ -43,10 +44,16 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Fine-tuning the local model (docs/TRAINING.md). Pulls torch, which on its own is
+# bigger than all of Nimbus, so nobody who only wants to talk to it pays for it.
+#   uv sync --extra training
+training = ["datasets>=5.0.1", "kaggle>=2.2.4", "peft>=0.20.0", "trl>=1.9.2",
+            "bitsandbytes>=0.50.0", "accelerate>=1.14.0", "pyarrow>=17"]
+
 # Windows + NVIDIA only. ctranslate2 (faster-whisper's backend) links cuBLAS and
 # cuDNN at runtime; without these, STT silently falls back to CPU, which measured
 # 1.5s cold and degraded past 7s under sustained load. Install with:
-#   uv pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+#   uv sync --extra cuda        (install.ps1 does this when it finds an NVIDIA GPU)
 # scripts/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
 cuda = ["nvidia-cublas-cu12>=12.9", "nvidia-cudnn-cu12>=9.24"]
 

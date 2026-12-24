@@ -52,8 +52,8 @@ def make_video(path: Path, seconds: int = 6) -> bool:
 def main() -> int:
     runner = ExternalRunner()
     if not runner.available():
-        print("moviepy venv missing — run scripts/quarantine_install.py first")
-        return 1
+        print("video tools not installed (scripts/quarantine_install.py)")
+        return 77
     print(f"interpreter: {runner.python}")
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
