@@ -25,6 +25,7 @@ import queue
 import sys
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,7 @@ SR = 16_000
 FRAME_MS = 30                      # webrtcvad accepts 10, 20 or 30ms frames
 FRAME = SR * FRAME_MS // 1000
 START_FRAMES = 3                   # ~90ms of speech before we believe you started
+PAUSE_FRAMES = 7                   # ~210ms of quiet: start transcribing, just in case
 SILENCE_FRAMES = 25                # ~750ms of quiet before we believe you stopped
 MAX_UTTERANCE_S = 15
 PREROLL_FRAMES = 10                # keep 300ms BEFORE detection, or the first word is lost
@@ -66,6 +68,11 @@ class Ear:
         self.vad = webrtcvad.Vad(aggressiveness)
         self.q: queue.Queue[bytes] = queue.Queue()
         self.muted = threading.Event()
+        # Called while listening: speech began, a pause (with the audio so far), and
+        # speech again after a pause. They must return at once.
+        self.on_start = self.on_resume = lambda: None
+        self.on_pause = lambda audio: None
+        self.pause_frames = PAUSE_FRAMES
         self.stream = sd.RawInputStream(
             samplerate=SR, blocksize=FRAME, dtype="int16", channels=1,
             callback=self._cb,
@@ -129,18 +136,78 @@ class Ear:
                     speaking = True
                     voiced = preroll[:] + [frame]
                     t0 = time.time()
+                    self.on_start()
                     console.print("[bold cyan]  listening...[/bold cyan]", end="\r")
                 continue
 
             voiced.append(frame)
+            if is_speech and run_silence >= self.pause_frames:
+                self.on_resume()
             run_silence = 0 if is_speech else run_silence + 1
+            if run_silence == self.pause_frames:
+                self.on_pause(self._audio(voiced))
             if run_silence >= SILENCE_FRAMES or (time.time() - t0) > MAX_UTTERANCE_S:
                 break
 
         if not voiced:
             return None
-        pcm = b"".join(voiced)
-        return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        return self._audio(voiced)
+
+    @staticmethod
+    def _audio(frames: list[bytes]) -> np.ndarray:
+        return np.frombuffer(b"".join(frames), dtype=np.int16).astype(np.float32) / 32768.0
+
+
+class Ahead:
+    """Transcribes during the silence instead of after it.
+
+    Nimbus waits 750ms of quiet before believing you have finished. Hearing you takes
+    about 500ms, and it used to start only then. Now it starts at the first short pause,
+    and the result is used only if you said nothing more; if you go on, it is thrown away
+    and everything is heard again whole. So this can cost a little work, never a word.
+
+    One worker, always: two transcriptions at once would only slow each other down.
+    """
+
+    SLOW_S = 1.2        # an ear slower than this cannot afford to guess at every pause
+
+    def __init__(self, ear: Ear, transcribe) -> None:  # noqa: ANN001
+        self.pool = ThreadPoolExecutor(1, thread_name_prefix="ear")
+        self.ear, self._transcribe = ear, transcribe
+        self.guess: Future | None = None
+        ear.on_pause, ear.on_resume = self.pause, self.drop
+
+    def _timed(self, audio: np.ndarray) -> str | None:
+        t = time.perf_counter()
+        try:
+            return self._transcribe(audio)
+        finally:
+            slow = time.perf_counter() - t > self.SLOW_S
+            self.ear.pause_frames = PAUSE_FRAMES * 2 if slow else PAUSE_FRAMES
+
+    def pause(self, audio: np.ndarray) -> None:
+        self.drop()
+        self.guess = self.pool.submit(self._timed, audio)
+
+    def drop(self) -> None:
+        if self.guess:
+            self.guess.cancel()         # does nothing if it is already running
+        self.guess = None
+
+    def hear(self, audio: np.ndarray) -> str | None:
+        guess, self.guess = self.guess, None
+        return (guess or self.pool.submit(self._timed, audio)).result()
+
+
+def spoken_pieces(text: str) -> list[str]:
+    """The pieces a reply is spoken in, the first one short so it starts soon."""
+    import re
+
+    import smoke_test as st
+
+    text = st.for_speech(text)
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
+    return st._split_first_clause(sentences)
 
 
 class Mouth:
@@ -164,6 +231,17 @@ class Mouth:
         self.name = voice
         self.ear = ear
 
+    def prepare(self, text: str) -> None:
+        """Voice the opening of a reply that is still being written. say() then finds it
+        ready; if the reply turns out different, nobody ever hears this."""
+        def run() -> None:
+            try:
+                self.render(spoken_pieces(text)[0])
+            except Exception:  # noqa: BLE001 - say() will meet the same error and report it
+                pass
+
+        threading.Thread(target=run, daemon=True, name="voice-ahead").start()
+
     def warm(self) -> None:
         """Render the stock phrases in the background, so "Yes?" is instant."""
         import threading
@@ -178,17 +256,7 @@ class Mouth:
         threading.Thread(target=run, daemon=True, name="voice-warm").start()
 
     def say(self, text: str) -> None:
-        import re
-
-        import smoke_test as st
-
-        text = st.for_speech(text)
-        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
-        # Speak the first CLAUSE first, same as the gate path. This was added to
-        # smoke_test.speak() and NOT here, which is the drift this class exists to
-        # prevent - the live loop was paying full-sentence latency to first audio
-        # while the gate measured the faster clause path. One helper, both callers.
-        sentences = st._split_first_clause(sentences)
+        sentences = spoken_pieces(text)
         self.ear.mute(True)
         try:
             # Synthesise the FIRST sentence, start it playing, then synthesise the rest
@@ -239,6 +307,9 @@ def main() -> int:
         console.print(f"[yellow]{e}[/yellow]")
         return ALREADY_RUNNING
 
+    from nimbus.resilience import ahead_of_background_work
+    ahead_of_background_work()
+
     import smoke_test as st
     st.QUIET = True          # silence per-utterance STT logging
     from nimbus import Agent
@@ -274,6 +345,9 @@ def main() -> int:
     ear = Ear(args.aggressiveness)
     mouth = Mouth(ear, voice)
     st.transcribe(np.zeros(SR, dtype=np.float32))     # load STT before the first word
+    ahead = Ahead(ear, st.transcribe)
+    ear.on_start = agent.router.touch          # connect while they are still talking
+    agent.on_opening = mouth.prepare
     ear.start()
 
     console.print(f"\n[bold]Nimbus[/bold] is listening. "
@@ -337,7 +411,7 @@ def main() -> int:
 
             hud.set(status="listening")
             t0 = time.perf_counter()
-            heard = st.transcribe(audio)
+            heard = ahead.hear(audio)
             if not heard:
                 continue
 

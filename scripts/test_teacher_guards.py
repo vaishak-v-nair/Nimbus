@@ -10,15 +10,19 @@ Run:  uv run scripts/test_teacher_guards.py
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from nimbus.teacher import Cluster, Teacher  # noqa: E402
+from nimbus.traces import Traces, Turn  # noqa: E402
 
-t = Teacher()
-real_id = (t.traces.db.execute("SELECT id FROM turns ORDER BY id DESC LIMIT 1")
-           .fetchone() or [0])[0]
+# Its own history with one made-up turn: this must pass on a machine that has never run
+# Nimbus, and must not read what a person said to it on one that has.
+_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+t = Teacher(traces=Traces(Path(_tmp.name) / "traces.db"))
+real_id = t.traces.write(Turn(utterance="what time is it"))
 FAKE = 10**9  # an id that cannot exist
 
 CASES: list[tuple[str, Cluster, bool, str]] = [
@@ -64,7 +68,7 @@ CASES: list[tuple[str, Cluster, bool, str]] = [
 
 def main() -> int:
     if not real_id:
-        print("no traces yet — run an eval first so a real turn id exists")
+        print("the made-up turn was not written")
         return 1
 
     failures = 0
