@@ -1,0 +1,116 @@
+#!/bin/bash
+# Installed as /usr/local/bin/nimbus-noca. The one door between Nimbus and NOCA.
+#   nimbus-noca run  <id>   stdin: the model keys as JSON on line 1, then the goal
+#   nimbus-noca stop <id>
+# `run` stays in the foreground printing one status line per change: WSL shuts an idle
+# distro down, so the task lives exactly as long as Nimbus is watching it.
+# The keys go to nimbus-models, in memory. NOCA gets a throwaway token instead of them.
+set -uo pipefail
+export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin"
+export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus" DOCKER_HOST="unix:///var/run/docker.sock"
+BOX=nimbus TAG=v0.0.2-dev-v1
+cmd=${1:-}; id=${2:-}
+[[ $id =~ ^[a-z0-9-]{1,40}$ ]] || { echo '{"state":"failed","error":"bad task id"}'; exit 2; }
+fail() { printf '{"state":"failed","error":"%s"}\n' "$1"; exit 1; }
+
+box() {      # start|stop, through the sandbox runtime NOCA manages
+  local gw; gw=$(noca gateway status 2>/dev/null | sed -n 's/^Gateway: //p')
+  timeout 60 "$HOME"/.noca/openshell/v0.1.4/linux-amd64/openshell --gateway "$gw" \
+    --gateway-endpoint https://127.0.0.1:8080 --workspace default sandbox "$1" "$BOX" >/dev/null 2>&1
+}
+ready() {
+  for _ in $(seq "${1:-8}"); do
+    noca sandbox list 2>/dev/null | awk -v b="$BOX" '$1==b{print $2}' | grep -qE '^(ready|running)$' && return 0
+    sleep 1
+  done; return 1
+}
+rebuild() {
+  echo '{"state":"starting","note":"rebuilding the sandbox"}'
+  { timeout 40 noca sandbox destroy "$BOX" || reset_gateway
+    timeout 120 noca gateway start
+    timeout 200 noca sandbox create --name "$BOX" --base-tag $TAG --pull-policy missing
+    timeout 90 noca sandbox link "$BOX" desk; } >"$HOME/.noca/rebuild.log" 2>&1
+  ready 20
+}
+reset_gateway() {
+  # OpenShell 0.1.4: a sandbox cut off mid-operation (power cut, `wsl --terminate`) can be
+  # neither started nor deleted, and `gateway destroy` waits on it for ever. The gateway's
+  # records hold only this disposable sandbox, so they go; the desktop, the model routes
+  # and the signed image live elsewhere and stay.
+  local d="$HOME/.noca" u
+  for u in $(systemctl --user list-units --all --plain --no-legend 'noca-openshell-*' | awk '{print $1}'); do
+    systemctl --user disable --now "$u"
+    rm -f "$HOME/.config/systemd/user/$u"
+  done
+  # Without this systemd still holds the removed service, and NOCA refuses to replace it.
+  systemctl --user daemon-reload; systemctl --user reset-failed 2>/dev/null
+  docker ps -aq --filter "name=openshell-default--$BOX-" | xargs -r docker rm -f
+  rm -rf "$d/wedged"; mkdir "$d/wedged"
+  mv "$d/openshell/gateway" "$d/sandboxes.yaml" "$d/wedged/"
+}
+
+unfinished() {   # is a job from an earlier, cut-off run still marked as going?
+  noca task list "$BOX" -o json 2>/dev/null | sed -n 's/.*"state": *"\([^"]*\)".*/\1/p' \
+    | grep -qvE '^(completed|failed|stopped)$'
+}
+
+case $cmd in
+stop) # Ask first; if NOCA will not, switch the sandbox off. "Stop" has to mean stop.
+  timeout 20 noca task stop "$BOX" --task-id "$id" -o json || box stop; exit $? ;;
+run) ;;
+*) echo "usage: nimbus-noca run|stop <id>" >&2; exit 2 ;;
+esac
+
+IFS= read -r keys || fail "no key"
+goal=$(cat); [ -n "$goal" ] || fail "no goal"
+echo '{"state":"starting"}'
+# Ubuntu may have woken a second ago: Docker and the keyring need a moment, and a gateway
+# started against a locked keyring fails in a way that looks like a broken sandbox.
+for _ in $(seq 40); do
+  docker info >/dev/null 2>&1 && noca credentials doctor 2>/dev/null | grep -q ready && break; sleep 1
+done
+{ timeout 120 noca gateway start >/dev/null 2>&1 && { ready 1 || { box start; ready; }; }; } \
+  || rebuild || fail "the sandbox could not be rebuilt"
+# NOCA refuses new work while an orphaned job exists, and can neither stop nor destroy it.
+if unfinished; then rebuild || fail "the sandbox could not be rebuilt"; fi
+trap '[ -n "${relay:-}" ] && kill $relay; box stop' EXIT                          # a sandbox cut off mid-step comes back wedged
+# After a cold start its mouse, browser and terminal come up last. A job that gets there
+# first is told "service unavailable" and stops to ask a person about it.
+for p in 8000 8001 8002; do
+  for n in $(seq 60); do timeout 1 bash -c "</dev/tcp/10.77.0.1/$p" 2>/dev/null && break; sleep 1; done
+  [ "$n" -lt 60 ] || fail "the sandbox desktop did not start"
+done
+noca router stop >/dev/null 2>&1              # so it picks up the token just made
+export NIMBUS_MODELS_TOKEN; NIMBUS_MODELS_TOKEN=$(head -c 30 /dev/urandom | base64 | tr -dc A-Za-z0-9)
+printf '{"token":"%s",%s\n' "$NIMBUS_MODELS_TOKEN" "${keys#\{}" \
+  | /usr/bin/python3 -I /usr/local/bin/nimbus-models >"$HOME/.noca/models.log" 2>&1 &
+relay=$!; unset keys
+for _ in $(seq 20); do grep -q ^ready "$HOME/.noca/models.log" && break; sleep .2; done
+kill -0 $relay 2>/dev/null || fail "the model relay did not start"
+timeout 30 noca router start >/dev/null 2>&1 || fail "the model router did not start"
+# After a crash the sandbox can call itself ready and reach nothing. Only this shows it.
+probe() { timeout 60 noca router probe "$BOX" >/dev/null 2>&1; }
+probe || { rebuild && probe; } || fail "the sandbox cannot reach the model router"
+out=$(timeout 120 noca task start "$BOX" --task-id "$id" --query "$goal" --approve-tools -o json 2>&1) \
+  || { echo "$out" >&2; fail "the task did not start"; }
+unset NIMBUS_MODELS_TOKEN
+last= silent=0
+while :; do
+  s=$(timeout 40 noca task status "$BOX" --task-id "$id" -o json 2>/dev/null | tr -d '\n')
+  if [ -n "$s" ] && [ "$s" != "$last" ]; then printf '%s\n' "$s"; last=$s; fi
+  if [ -n "$s" ]; then silent=0; elif (( ++silent >= 5 )); then fail "the sandbox stopped answering"; fi
+  case $s in *'"state":"completed"'*|*'"state":"failed"'*|*'"state":"stopped"'*|\
+             *'"state": "completed"'*|*'"state": "failed"'*|*'"state": "stopped"'*) exit 0 ;; esac
+  case $s in *'"state":"awaiting_'*|*'"state": "awaiting_'*)
+    # Nobody is in there to answer. Say what it wanted and end, rather than wait in silence.
+    q=$(noca task feedback list "$BOX" --task-id "$id" -o json 2>/dev/null \
+      | sed -n 's/^ *"question": *"\(.*\)",\{0,1\}$/\1/p' | tail -1 | tr -d '\\"' | cut -c1-200)
+    timeout 20 noca task stop "$BOX" --task-id "$id" >/dev/null 2>&1
+    fail "it stopped to ask: ${q:-something}" ;;
+  *'"state":"paused"'*|*'"state": "paused"'*)   # done its best and could not prove it
+    timeout 20 noca task stop "$BOX" --task-id "$id" >/dev/null 2>&1
+    fail "it could not confirm the result" ;;
+  esac
+  sleep 3
+done

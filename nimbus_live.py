@@ -93,8 +93,13 @@ class Ear:
         else:
             self.muted.clear()
 
-    def listen(self) -> np.ndarray | None:
-        """Block until a complete utterance has been spoken, then return it."""
+    def listen(self, interrupt=lambda: False) -> np.ndarray | None:
+        """Block until a complete utterance has been spoken, then return it.
+
+        Returns None early if `interrupt()` turns true while nobody is talking. Without
+        that, anything finished in the background waited in silence until you happened
+        to speak - which is exactly when you no longer needed telling.
+        """
         preroll: list[bytes] = []
         voiced: list[bytes] = []
         speaking = False
@@ -107,11 +112,15 @@ class Ear:
             except queue.Empty:
                 if speaking:
                     break
+                if interrupt():
+                    return None
                 continue
 
             is_speech = self.vad.is_speech(frame, SR)
 
             if not speaking:
+                if run_start == 0 and interrupt():
+                    return None
                 preroll.append(frame)
                 if len(preroll) > PREROLL_FRAMES:
                     preroll.pop(0)
@@ -245,11 +254,20 @@ def main() -> int:
     # Background work: the difference between a command line and an assistant. Runs on
     # its own clock, queues what should be said, and the voice loop plays it between
     # turns so it can never talk over the person.
-    from nimbus.background import Scheduler
-    from nimbus.tools import autonomy
+    from nimbus import noca
+    from nimbus.background import Announcement, Scheduler
+    from nimbus.hands.task import DesktopRunner
+    from nimbus.tools import autonomy, hands
     scheduler = Scheduler(agent.executor)
     autonomy.attach(scheduler)
     scheduler.start()
+    hands.attach_tasks(DesktopRunner(
+        agent.router, agent.executor,
+        announce=lambda t: scheduler.out.put(Announcement(t, 0, "task"))))
+    if noca.register():
+        noca.attach(noca.Sandbox(
+            announce=lambda t: scheduler.out.put(Announcement(t, 0, "sandbox"))))
+        console.print("[dim]sandbox: NOCA is installed[/dim]")
 
     ear = Ear(args.aggressiveness)
     mouth = Mouth(ear, voice)
@@ -304,9 +322,12 @@ def main() -> int:
             for ann in scheduler.drain():
                 console.print(f"[bold green]nimbus:[/bold green] {ann.text}  [dim](background)[/dim]")
                 mouth.say(ann.text)
+                # It just spoke to you, so your answer needs no "hey Nimbus" - above
+                # all the word "confirm", which a waiting task is listening for.
+                last_spoke_at = time.time()
 
             hud.set(status="idle", awake=(time.time() - last_spoke_at) < args.follow_up_s)
-            audio = ear.listen()
+            audio = ear.listen(interrupt=lambda: not scheduler.out.empty())
             if audio is None or len(audio) < SR // 3:
                 continue
 

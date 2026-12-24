@@ -22,6 +22,7 @@ class Task(str, Enum):
     CHAT = "chat"            # greetings, banter, quick facts - needs speed
     REASON = "reason"        # planning, comparison, multi-step - needs depth
     CODE = "code"            # write/explain/debug code - needs a coder model
+    OPERATE = "operate"      # one step of a screen task - needs judgement AND speed
     SUMMARIZE = "summarize"  # long input in, short output - needs context, not genius
 
 

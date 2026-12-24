@@ -97,6 +97,15 @@ routes:
     - {provider: openrouter,       model: "scaledown/toolcall-fast:free"}
     - {provider: ollama_local,     model: "qwen3:1.7b"}
 
+  # Choosing the next action in a whole-screen task (nimbus/hands/task.py). The 20b was
+  # quicker and gave up on a Calculator left in currency mode; judgement comes first here.
+  operate:
+    - {provider: groq,             model: openai/gpt-oss-120b}
+    - {provider: google_ai_studio, model: gemini-3.5-flash-lite}
+    - {provider: groq,             model: openai/gpt-oss-20b}
+    - {provider: openrouter,       model: "nvidia/nemotron-3.5-lightning:free"}
+    - {provider: ollama_local,     model: "qwen3.5:4b"}
+
   reason:
     - {provider: anthropic,        model: claude-sonnet-5}
     - {provider: groq,             model: openai/gpt-oss-120b}

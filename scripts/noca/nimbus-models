@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Free models for NOCA, with a spare. Installed as /usr/local/bin/nimbus-models.
+
+NOCA sends every request to one model, and a job is a dozen or more in a row. No single
+free model held up: on one morning (2026-12-23) NVIDIA's gave 503 to anything with a
+picture and particle-1 went from fine to 429. So NOCA talks to this, which tries each in turn.
+
+stdin, line 1: {"gemini": key, "openrouter": key, "token": t}. Keys stay in this process's
+memory. NOCA is given only the token, which is made up per job and opens nothing else.
+"""
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+UPSTREAMS = [   # (key, url, model), best first. All must see pictures and call tools.
+    ("gemini", GEMINI, "gemini-3.5-flash-lite"),
+    ("openrouter", OPENROUTER, "particle-ai/particle-1:free"),
+    ("openrouter", OPENROUTER, "nvidia/nemotron-3.5-super-vl:free"),
+]
+# Planning, and judging whether the job is done, go here first. The quick model calls a
+# job done without citing what proves it, and NOCA then rightly refuses to finish.
+CAREFUL = ("gemini", GEMINI, "gemini-3.5-flash")
+JUDGING = {"propose_plan", "assess"}
+assert all(m.endswith(":free") for k, _u, m in UPSTREAMS if k == "openrouter")
+# Gemini refuses a whole request over one field it does not know.
+GEMINI_FIELDS = {"messages", "tools", "tool_choice", "max_tokens", "max_completion_tokens",
+                 "temperature", "top_p", "stop", "stream", "stream_options",
+                 "response_format", "reasoning_effort"}
+SKIP = "skip_thought_signature_validator"      # Google's own value for a signature you lack
+EACH, REST = 55, 45
+
+
+class Models:
+    def __init__(self, keys, upstreams=UPSTREAMS, careful=CAREFUL):
+        self.careful = careful if keys.get(careful[0]) else None
+        self.keys, self.upstreams = keys, [u for u in upstreams if keys.get(u[0])]
+        self.signatures, self.resting = {}, {}
+
+    def shape(self, kind, model, body):
+        out = json.loads(json.dumps(body))
+        out["model"] = model
+        for m in out.get("messages", []):
+            for c in m.get("tool_calls") or []:
+                c.pop("extra_content", None)
+                if kind == "gemini":           # 400 on the second step without one
+                    c["extra_content"] = {"google": {
+                        "thought_signature": self.signatures.get(c.get("id"), SKIP)}}
+        if kind == "gemini":
+            out = {k: v for k, v in out.items() if k in GEMINI_FIELDS or k == "model"}
+        return out
+
+    def remember(self, raw):
+        try:
+            for ch in json.loads(raw)["choices"]:
+                for c in ch["message"].get("tool_calls") or []:
+                    s = ((c.get("extra_content") or {}).get("google") or {}).get("thought_signature")
+                    if s:
+                        self.signatures[c["id"]] = s
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+
+    def ask(self, body):
+        """(status, content type, bytes) from the first model that answers."""
+        now = time.monotonic()
+        names = {(t.get("function") or {}).get("name") for t in body.get("tools") or []}
+        first = [self.careful] if self.careful and names & JUDGING else []
+        order = sorted(first + self.upstreams, key=lambda u: self.resting.get(u[2], 0) > now)
+        t0, tried = now, []
+        for kind, url, model in order:
+            left = 112 - (time.monotonic() - t0)     # NOCA itself gives up at 120
+            if left < 8:
+                break
+            req = urllib.request.Request(
+                url, json.dumps(self.shape(kind, model, body)).encode(),
+                {"Content-Type": "application/json", "Authorization": f"Bearer {self.keys[kind]}"})
+            t = time.monotonic()
+            try:
+                with urllib.request.urlopen(req, timeout=min(EACH, left)) as r:
+                    raw, ctype = r.read(), r.headers.get("Content-Type", "application/json")
+                # OpenRouter can say 200 and put the failure in the body.
+                if b'"choices"' in raw:
+                    self.remember(raw)
+                    print(f"{model} ok {time.monotonic() - t:.1f}s", flush=True)
+                    return 200, ctype, raw
+                why = "no answer"
+            except urllib.error.HTTPError as e:
+                why = str(e.code)
+            except Exception as e:  # noqa: BLE001 - any failure means the next model
+                why = type(e).__name__
+            print(f"{model} {why} {time.monotonic() - t:.1f}s", flush=True)
+            tried.append(f"{model}: {why}")
+            self.resting[model] = time.monotonic() + REST
+        return 503, "application/json", json.dumps(
+            {"error": {"message": "no free model answered: " + "; ".join(tried)}}).encode()
+
+
+def serve(models, token, port=8091):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            # The sandboxed agent shares this machine's localhost, hence the token.
+            if self.headers.get("Authorization") != f"Bearer {token}":
+                status, ctype, raw = 401, "application/json", b'{"error":{"message":"no"}}'
+            else:
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    status, ctype, raw = models.ask(body)
+                except (ValueError, TypeError, KeyError):
+                    status, ctype, raw = 400, "application/json", b'{"error":{"message":"bad"}}'
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+            except OSError:
+                pass
+    return ThreadingHTTPServer(("127.0.0.1", port), H)
+
+
+if __name__ == "__main__":
+    k = json.loads(sys.stdin.readline())
+    tok = k.pop("token")
+    if len(tok) < 20:
+        sys.exit("no token")
+    print("ready", flush=True)
+    serve(Models(k), tok).serve_forever()
