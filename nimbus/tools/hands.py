@@ -148,7 +148,7 @@ if ENABLED:
             if not hits:
                 return f"I can't see anything called {target} in this window."
             el = hits[0]
-            verb = act.risky(target, el.name)
+            verb = act.risky(target) or act.risky_here(el.name, act.front_window()[1])
             if verb:
                 # The REAL accessible name is checked, not just the request, so a vague
                 # "click the blue one" cannot reach a Send button without consent.
@@ -165,9 +165,19 @@ if ENABLED:
             act.finish()
         return f"Clicked the {el.describe()} ({how}) {UNTRUSTED}."
 
+    def _bind_click(args: dict) -> dict:
+        act, ground = _need()
+        target = str(args.get("target") or "")
+        with act.uia_thread():
+            hits = ground.find(target)
+        hwnd, title, _ = act.front_window()
+        # Not found: still ask, but hwnd 0 means nothing can be pressed on a yes.
+        return {"button": hits[0].name if hits else target, "hwnd": hwnd if hits else 0,
+                "window": title[:60] or "this window"}
+
     @registry.tool(
-        name="click_on_confirmed", pack=PACK, risk=Risk.CONFIRM,
-        confirm_template="Click {args[target]} - say confirm.",
+        name="click_on_confirmed", pack=PACK, risk=Risk.CONFIRM, prepare=_bind_click,
+        confirm_template="Click {args[button]}, in {args[window]} - say confirm.",
         description=("Click an outward-facing or destructive control - Send, Delete, "
                      "Pay, Submit, Post, Share, Install. Always asks for the spoken "
                      "confirm phrase first."),
@@ -175,12 +185,14 @@ if ENABLED:
             "target": {"type": "string", "description": "the visible label to click"}},
             "required": ["target"]},
     )
-    def click_on_confirmed(target: str) -> str:
+    def click_on_confirmed(target: str, button: str = "", hwnd: int = 0) -> str:
+        """Presses what was read out, or nothing. A "confirm" can be a minute old, and a
+        different window or button may be in front by then."""
         act, ground = _need()
         with act.uia_thread():
-            hits = ground.find(target)
-            if not hits:
-                return f"I can't see anything called {target} in this window."
+            hits = [h for h in ground.find(target) if h.name == button]
+            if not hits or not hwnd or act.front_window()[0] != hwnd:
+                return "The screen changed since I asked, so I pressed nothing."
             el = hits[0]
             watch = act.Watch()
             try:
@@ -207,6 +219,8 @@ if ENABLED:
         with act.uia_thread():
             hits = ground.find(field, typeable=True)
             if not hits:
+                if act.in_terminal():
+                    raise act.OffLimits("That is a terminal. I won't type there.")
                 return "I can't find a text box in this window."
             el = hits[0]
             watch = act.Watch()
@@ -234,7 +248,105 @@ if ENABLED:
         names = ", ".join(e.describe() for e in items[:25])
         return f"In '{title}' {UNTRUSTED}: {names}."
 
-    _WIN = {"minimise_all": "d", "show_desktop": "d"}
+    # Never Enter, never close, never anything that runs.
+    _SHORTCUTS = {
+        "copy": "{Ctrl}c", "cut": "{Ctrl}x", "paste": "{Ctrl}v", "undo": "{Ctrl}z",
+        "redo": "{Ctrl}y", "select all": "{Ctrl}a", "save": "{Ctrl}s", "find": "{Ctrl}f",
+        "new tab": "{Ctrl}t", "reopen tab": "{Ctrl}{Shift}t", "next tab": "{Ctrl}{Tab}",
+        "previous tab": "{Ctrl}{Shift}{Tab}", "refresh": "{F5}", "back": "{Alt}{Left}",
+        "forward": "{Alt}{Right}", "full screen": "{F11}", "zoom in": "{Ctrl}{Add}",
+        "zoom out": "{Ctrl}{Subtract}", "escape": "{Esc}",
+    }
+
+    @registry.tool(
+        name="press_shortcut", pack=PACK,
+        description=("Use a keyboard shortcut in the window in front: copy, paste, undo, "
+                     "save, select all, find, new tab, go back, refresh, zoom, full screen."),
+        parameters={"type": "object", "properties": {
+            "what": {"type": "string", "enum": list(_SHORTCUTS)}}, "required": ["what"]},
+    )
+    def press_shortcut(what: str) -> str:
+        act, _ = _need()
+        if what not in _SHORTCUTS:
+            raise ValueError(f"I don't know the shortcut {what}")
+        if act.in_terminal():
+            raise act.OffLimits("That is a terminal, so I won't press keys there.")
+        import uiautomation as auto
+
+        with act.uia_thread():
+            auto.SendKeys(_SHORTCUTS[what], waitTime=0)
+        return f"Pressed {what}."
+
+    @registry.tool(
+        name="scroll", pack=PACK,
+        description="Scroll the window in front: 'scroll down', 'go to the top'.",
+        parameters={"type": "object", "properties": {
+            "to": {"type": "string", "enum": ["down", "up", "top", "bottom"]}},
+            "required": ["to"]},
+    )
+    def scroll(to: str) -> str:
+        act, _ = _need()
+        key = {"down": "{PageDown}", "up": "{PageUp}", "top": "{Ctrl}{Home}",
+               "bottom": "{Ctrl}{End}"}.get(to)
+        if key is None:
+            raise ValueError(f"I can't scroll {to}")
+        import uiautomation as auto
+
+        with act.uia_thread():
+            auto.SendKeys(key, waitTime=0)
+        return "Scrolled."
+
+    def _windows() -> list[tuple[int, str]]:
+        """Open windows with a title, front to back."""
+        u, out = ctypes.windll.user32, []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def each(h, _):
+            n = u.GetWindowTextLengthW(ctypes.c_void_p(h))
+            if n and u.IsWindowVisible(ctypes.c_void_p(h)):
+                buf = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(ctypes.c_void_p(h), buf, n + 1)
+                cloaked = ctypes.c_int(0)       # Store apps leave invisible windows about
+                ctypes.windll.dwmapi.DwmGetWindowAttribute(
+                    ctypes.c_void_p(h), 14, ctypes.byref(cloaked), 4)
+                if not cloaked.value and buf.value not in ("Program Manager", "Nimbus HUD"):
+                    out.append((h, buf.value))
+            return True
+
+        u.EnumWindows(each, 0)
+        return out
+
+    @registry.tool(
+        name="list_windows", pack=PACK,
+        description="Say which windows are open: 'what do I have open'.",
+        parameters={"type": "object", "properties": {}},
+    )
+    def list_windows() -> str:
+        names = [t[:60] for _, t in _windows()][:15]
+        # Titles can be private (a bank, a chat), so these are spoken here and never sent.
+        return f"You have {'; '.join(names)}." if names else "Nothing is open."
+
+    def _bind_window(args: dict) -> dict:
+        want = str(args.get("app") or "").strip().lower()
+        for h, title in _windows():
+            if want and want in title.lower():
+                return {"hwnd": h, "window": title}
+        raise ValueError(f"I can't see an open window for {want or 'that'}.")
+
+    @registry.tool(
+        name="close_window", pack=PACK, risk=Risk.CONFIRM, prepare=_bind_window,
+        confirm_template="Close {args[window]}? Say confirm.",
+        description=("Close one window by its app or title: 'close Spotify'. Asks the app "
+                     "to close, so it can still offer to save. Asks first."),
+        parameters={"type": "object", "properties": {
+            "app": {"type": "string", "description": "the app or window title"}},
+            "required": ["app"]},
+    )
+    def close_window(hwnd: int, window: str) -> str:
+        if (hwnd, window) not in _windows():
+            return "That window changed since I asked, so I left it."
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(hwnd), 0x0010, None, None)
+        return f"Asked {window[:60]} to close. If it has unsaved work it will ask you."
 
     @registry.tool(
         name="window_action", pack=PACK,

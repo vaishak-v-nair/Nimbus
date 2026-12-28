@@ -37,7 +37,7 @@ from typing import Any, Callable, Protocol
 
 from ..deadline import budget
 from ..tasks import Task
-from .act import TakenOver, risky
+from .act import TakenOver, risky_here
 
 log = logging.getLogger("nimbus.hands.task")
 
@@ -450,7 +450,7 @@ class Runner:
     def _touch(self, name: str, item: Item, text: str, screen: Screen) -> str:
         if item.password:
             raise _Refused("That needs a password, so I've left it for you to type.")
-        if name == "click" and risky(item.name):
+        if name == "click" and risky_here(item.name, screen.title):
             self._approval(f"click {item.name[:60]}")
         # Checked AFTER any approval: a minute may have passed while they decided.
         if not self.world.fresh(screen, item):

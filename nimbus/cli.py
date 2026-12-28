@@ -157,10 +157,48 @@ def diagnose() -> list[tuple[bool, str, str]]:
         found = bool(setup_server._device(kind))
         rows.append((found, f"{label}: {'found' if found else 'none'}",
                      "Plug one in, or choose it in Windows Settings, System, Sound."))
+    if os.name == "nt":
+        from . import private
+
+        open_ = [p.name for p in (ROOT / ".env", ROOT / "data")
+                 if p.exists() and not private.is_private(p)]
+        rows.append((not open_, "Keys and memory: " + (
+            "only you can open them" if not open_ else "other accounts on this PC may be able to"),
+            "Start Nimbus once. It closes them."))
     rows.append((True, "Window: " + ("installed" if lifecycle.window_exe() else
                                      "not installed (Nimbus works without it)"), ""))
     rows.append((True, "Running: " + ("yes" if lifecycle.assistant() else "no"), ""))
     return rows
+
+
+def activity(args: argparse.Namespace) -> int:
+    """What it did and what it was refused, newest last. Stays on this PC."""
+    import json
+    import time
+
+    from .tools import AUDIT_LOG, guard
+
+    said = {"ok": "did", "awaiting_confirmation": "asked", "confirmation_refused": "you said no",
+            "confirmation_expired": "no answer", "hands_off": "held back", "denied": "refused",
+            "error": "failed", "unknown_tool": "no such action"}
+    rows = []
+    for line in _tail(AUDIT_LOG, 5000):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and (args.all or guard.acts(str(r.get("tool")))):
+            rows.append(r)
+    for r in rows[-args.last:]:
+        a = guard.tidy(r.get("args") or {}, 60)
+        what = ", ".join(str(v) for k, v in a.items() if v != "" and k not in ("hwnd", "token"))
+        print(f"  {time.strftime('%d %b %H:%M', time.localtime(r.get('ts', 0)))}  "
+              f"{said.get(r.get('outcome'), r.get('outcome')):<12} "
+              f"{str(r.get('tool')).replace('_', ' ')}{': ' + what if what else ''}")
+    if not rows:
+        print("Nimbus has not acted on this computer yet.")
+    print(f"\nControl: {guard.mode()} (look, ask or normal). Change it by voice.")
+    return 0
 
 
 def doctor(_args: argparse.Namespace) -> int:
@@ -188,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
                            ("status", status, "is it running?"),
                            ("talk", talk, "run in this window"),
                            ("doctor", doctor, "find out why something is not working"),
+                           ("activity", activity, "what it did on this computer"),
                            ("autostart", autostart, "start when you sign in: on or off")):
         p = sub.add_parser(name, help=text)
         p.set_defaults(run=fn)
@@ -196,6 +235,9 @@ def main(argv: list[str] | None = None) -> int:
                            help="print the setup link, do not open it")
         if name == "autostart":
             p.add_argument("switch", nargs="?", choices=("on", "off"))
+        if name == "activity":
+            p.add_argument("--last", type=int, default=25)
+            p.add_argument("--all", action="store_true", help="include looking things up")
         if name == "talk":
             p.add_argument("rest", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)

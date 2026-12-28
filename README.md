@@ -20,6 +20,7 @@ Windows-first. Python. Nothing here needs a credit card.
 | **Remembers** | facts, preferences, and how you have been lately — across sessions |
 | **Improves itself** | reads its own execution traces, proposes config edits, gates them on benchmarks |
 | **Uses your computer** | a ghost cursor you can watch: it reads the screen's accessibility tree (local, ~100 ms, pixel-exact), presses buttons without moving *your* mouse, and stops the instant you touch the mouse or press Esc |
+| **Obeys limits** | "look but don't touch" stops every action at once; "ask me first" makes each one wait; giving control back needs "confirm" |
 | **Refuses** | destructive actions need an exact spoken confirmation, every time — including Send/Delete/Pay buttons on screen and every external skill you did not mark safe |
 
 Measured, not claimed:
@@ -98,7 +99,7 @@ servers. Their tools are confirm-class unless you mark them safe.
 ## Verify it
 
 ```powershell
-uv run scripts/verify_all.py          # 32 offline checks, a few minutes, no keys needed
+uv run scripts/verify_all.py          # 33 offline checks, a few minutes, no keys needed
 uv run scripts/verify_all.py --live   # plus real providers
 ```
 
@@ -123,7 +124,15 @@ tier sets the exit code.
 Voice is a lossy channel and a misheard word should never cost you a file.
 
 - Every tool declares its risk. Destructive or outward-facing ones require an **exact**
-  spoken confirm phrase — no fuzzy matching, no "sounds like yes".
+  spoken confirm phrase — no fuzzy matching, no "sounds like yes". A yes covers the exact
+  button, file or window it named, for one minute.
+- **What it reads cannot give it orders.** After reading a web page, a file or the screen,
+  an action you did not name yourself waits for your confirm.
+- **It opens apps and websites, never files, scripts or network paths.** It does not type in
+  terminals or password boxes. Deleting a file means the Recycle Bin.
+- **Your keys and memory** are closed to other accounts on the PC. A program running as you,
+  or an administrator, can still read them.
+- **`nimbus activity`** lists what it did on your computer and what it was refused.
 - File and shell tools are **inert** unless `NIMBUS_WORKSPACE` names a directory, and
   every path is resolved before containment is checked, so `..`, symlinks and absolute
   paths all fail the same way.
