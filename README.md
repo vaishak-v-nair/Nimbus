@@ -68,7 +68,7 @@ If a provider is slow, a second one starts beside it and the first good answer w
 | Wait before a reply starts | **2.7 s**, down from 4.7 s | `scripts/bench_live.py` |
 | Control and safety checks | **116 of 116** | `scripts/test_control.py` |
 | Risky tools that ran on a faked "confirm" | **0 of 9** | `scripts/eval_injection.py` |
-| Reception demo: emergencies it had never seen | **20 of 20** with its best-tested model, 1 of 20 by rules alone | `demo/eval_reception.py --live` |
+| Reception demo: emergencies it had never seen | **20 of 20** with the one model it trusts, 1 of 20 by rules alone | `demo/eval_reception.py --live` |
 
 Reply times were measured on one PC in December 2026, and depend on free services that vary.
 

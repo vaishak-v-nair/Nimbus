@@ -14,6 +14,8 @@ The first version meant for someone other than its author.
 - **Fixed: asking about your notes read raw code aloud.** It now reads the note.
 - **Privacy fix:** a note or reminder read aloud was sent to the online model with your next
   question. It now stays on the PC. Asking for your notes no longer uses a model at all.
+- **The reception demo asks one model only**, the one that has been scored for it. It asks
+  again if that model is busy, and keeps a request tucked behind a question.
 - **A second job for the same engine:** a GP reception demo, with its test results, in `demo/`.
 - **You set the limits, by voice:** "look but don't touch", "ask me first", and "you can
   use my computer again". `nimbus activity` lists what it did.
