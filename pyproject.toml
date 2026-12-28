@@ -47,7 +47,7 @@ dependencies = [
 # Fine-tuning the local model (docs/TRAINING.md). Pulls torch, which on its own is
 # bigger than all of Nimbus, so nobody who only wants to talk to it pays for it.
 #   uv sync --extra training
-training = ["datasets>=5.2.0", "kaggle>=2.2.5", "peft>=0.22.0", "trl>=1.20.0",
+training = ["datasets>=5.2.0", "kaggle>=2.2.6", "peft>=0.22.0", "trl>=1.20.0",
             "bitsandbytes>=0.51.0", "accelerate>=1.16.0", "pyarrow>=27.0.0"]
 
 # Windows + NVIDIA only. ctranslate2 (faster-whisper's backend) links cuBLAS and
@@ -78,7 +78,7 @@ affect = ["funasr>=1.4.30", "modelscope>=1.40.3", "torch>=2.16.0", "torchaudio>=
 # reach. Framework Apache-2.0; the turn-detector MODEL is LiveKit Model License - usable
 # only inside LiveKit Agents, which is the only place Nimbus uses it.
 #   uv pip install -e ".[livekit]"
-livekit = ["livekit-agents[silero,turn-detector]>=1.9.6"]
+livekit = ["livekit-agents[silero,turn-detector]>=1.9.7"]
 
 [tool.uv]
 python-preference = "managed"
