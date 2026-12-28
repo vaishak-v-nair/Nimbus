@@ -93,6 +93,8 @@ OFFLINE = [
           "replies start sooner; a wrong guess never loses a word or a tool"),
     Check("control", ["scripts/test_control.py"],
           "hands off means hands off; a yes covers one thing; read text gives no orders"),
+    Check("reception demo", ["demo/eval_reception.py"],
+          "emergencies come before any model; nothing is invented or passed on without a yes"),
     Check("first run", ["scripts/test_setup.py"],
           "every import is declared; setup guards keys and the microphone; stop is clean"),
     # The difference between calling a tool and doing a task: going and looking.

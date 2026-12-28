@@ -474,8 +474,8 @@ def main() -> int:
                     console.print(f"[dim]  (not addressed: {heard[:48]})[/dim]")
                     continue
 
-            if len(heard.split()) < 2 and heard.lower() not in ("yes", "no", "stop",
-                                                               "confirm", "cancel"):
+            from nimbus.listen import worth_answering
+            if not worth_answering(heard):
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
 

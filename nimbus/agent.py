@@ -321,6 +321,16 @@ class Agent:
             if not rows:
                 return "I couldn't find any notes about that."
             return f"I found {len(rows)}: " + "; ".join(r["line"] for r in rows[:3])
+        if name == "search_brain":
+            # Fell through to str(result) and read a Python list aloud, brackets and all.
+            if not rows:
+                return "Your notes don't cover that."
+            text = re.sub(r"^#.*$|\[\[[^\]]*\]\]|[*_`>#]", "", rows[0]["text"], flags=re.M)
+            text = " ".join(text.split())
+            short = " ".join(re.split(r"(?<=[.!?])\s+", text)[:3])
+            if len(short) > 320:
+                short = short[:320].rsplit(" ", 1)[0] + "..."
+            return f"From your note, {rows[0]['note']}: {short}"
         if name == "list_reminders":
             if not rows:
                 return "You have no reminders set."
@@ -348,6 +358,32 @@ class Agent:
         r"^\s*(hey nimbus[,\s]*)?(please\s+)?(stop|cancel|abort|quit|halt)"
         r"( it| that| now| the (task|job)| doing that)?( please)?[.!]?\s*$", re.I)
 
+    # Their own notes, asked for by name: no model needs to hear the question, let alone
+    # the answer. Anchored at both ends like every other instant command.
+    _MY_NOTES = re.compile(
+        r"^\W*(?:hey nimbus\W+)?(?:what do i know about|what did i write about|"
+        r"(?:check|search|look in) my (?:notes|brain|vault) (?:on|for|about))\s+"
+        r"(?:the |my )?(.{2,80}?)\W*$", re.I)
+
+    def _my_notes(self, text: str) -> "TurnResult | None":
+        m = self._MY_NOTES.match(text or "")
+        if m is None:
+            return None
+        started, args = time.perf_counter(), {"query": m.group(1)}
+        try:
+            out = self.executor.execute("search_brain", args)
+        except Exception as e:  # noqa: BLE001 - the model path still works
+            log.warning("notes shortcut failed: %s", type(e).__name__)
+            return None
+        if not out.ok or not out.result:
+            return None
+        step = Step("search_brain", args, True, out.result)
+        # The history goes to a hosted model on the next turn. The note must not.
+        self.history += [{"role": "user", "content": text},
+                         {"role": "assistant", "content": "(Read them their own note, on this PC.)"}]
+        self._record(text, task="fastpath", outcome="fastpath", steps=[step], started=started)
+        return TurnResult(self._speak_local("search_brain", out.result), [step])
+
     def _fast_path(self, text: str) -> "TurnResult | None":
         """Run an unambiguous command without a model. None means 'not one of mine'.
 
@@ -366,7 +402,7 @@ class Agent:
             return TurnResult("Stopping.", [Step("stop_task", {}, out.ok, out.result)])
         rule = fast_match(text)
         if rule is None:
-            return None
+            return self._my_notes(text)
         started = time.perf_counter()
         try:
             out = self.executor.execute(rule.tool, dict(rule.args))
@@ -1207,6 +1243,10 @@ class Agent:
                     said = "I can't do that one."
 
         said = self._never_speak_json(said, text)
+        # What goes into the history goes to a hosted model with the NEXT question. A note or
+        # reminder read out from this PC was going along with it, one turn late.
+        keep = "(Read them something private, on this PC.)" \
+            if any(s.tool in LOCAL_ONLY and s.ok for s in steps) else said
 
         # Volunteer things without being asked. A due reminder that waits for you to ask
         # "any reminders?" is not a reminder.
@@ -1217,7 +1257,7 @@ class Agent:
         if extras:
             said = said + " " + " ".join(extras)
 
-        self.history.append({"role": "assistant", "content": said})
+        self.history.append({"role": "assistant", "content": keep})
         # Trim AFTER appending so the reply is kept and the oldest turns fall off.
         # This is what keeps cost per exchange flat instead of creeping upward.
         self.history = trim_history(self.history, max_turns=self.max_turns,

@@ -22,6 +22,8 @@ measured in this project as "what's the" transcribed as "watch the".
 
 from __future__ import annotations
 
+import re
+
 SR = 16_000
 FRAME_MS = 30                # webrtcvad accepts 10, 20 or 30ms frames only
 FRAME = SR * FRAME_MS // 1000
@@ -174,3 +176,21 @@ def is_phantom(text: str) -> bool:
     if len(words) == 1 and len(words[0]) >= 8 and len(set(words[0])) <= 2:
         return True
     return _degenerate(words)
+
+
+# One word is usually a cough or half a sentence, except when it is one of these.
+_ONE_WORD = {"yes", "no", "stop", "confirm", "cancel", "confirmed", "undo", "thanks", "hello"}
+
+
+def worth_answering(heard: str) -> bool:
+    """Is this a turn, or a stray sound?
+
+    Whisper writes "Confirm." with a full stop. The first version compared that with
+    "confirm", so the one word that unlocks every risky action was thrown away in silence
+    whenever it was SPOKEN, while every test that typed it passed.
+    """
+    from .fastpath import match
+
+    words = re.findall(r"[^\W_]+", heard)
+    return len(words) > 1 or (len(words) == 1 and (words[0].lower() in _ONE_WORD
+                                                   or match(heard) is not None))
