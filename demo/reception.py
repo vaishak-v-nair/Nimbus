@@ -31,7 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
+sys.path.insert(0, str(ROOT))
 
 SURGERY = "Willow Lane Surgery"
 
@@ -425,7 +425,7 @@ def main() -> int:
         hear, say, close = (lambda: input("caller:   ")), (lambda _t: None), (lambda: None)
     else:
         import numpy as np
-        import smoke_test as st
+        from nimbus import speech as st
 
         import nimbus_live as live
         from nimbus.resilience import AlreadyRunning, SingleInstance

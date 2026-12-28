@@ -1,7 +1,7 @@
 """When has someone finished speaking? The shared answer.
 
 Two callers needed this and only one had it. `nimbus_live.py` endpointed properly with
-webrtcvad; `scripts/smoke_test.py` recorded a FIXED SIX SECONDS, which is wrong in both
+webrtcvad; the first version recorded a FIXED SIX SECONDS, which is wrong in both
 directions at once:
 
   * finish in two seconds and four seconds of silence get recorded anyway

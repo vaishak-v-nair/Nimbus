@@ -36,7 +36,7 @@ from .router import Choice, NoProviderAvailable, Router
 from .tasks import Task, classify
 from .tools import ConfirmationRequired, Executor, registry
 from .traces import Traces, Turn, failover_depth
-from .work import Done, Verdict, summary as work_summary, verify
+from .work import Done, Verdict, verify
 
 log = logging.getLogger("nimbus.agent")
 
@@ -219,7 +219,6 @@ class Agent:
                                    self.router.models.get("turn_budget_s", 12))
         self.history: list[dict] = []
         self._memory_context = ""
-        self.learned_this_turn: list[str] = []
         self.suggest_skill: str | None = None
         self._steps_this_turn: list[Step] = []
         # Persistent across sessions. Without this every conversation starts as a
@@ -1036,9 +1035,7 @@ class Agent:
             self._memory_context = self.memory.context_for(text)
             self.recalled = [line[2:] for line in self._memory_context.splitlines()
                              if line.startswith("- ")]
-            learned = self.memory.observe(text)
-            if learned:
-                self.learned_this_turn = learned
+            self.memory.observe(text)
 
         self.history.append({"role": "user", "content": text})
         scratch: list[dict] = []
@@ -1343,6 +1340,13 @@ class Agent:
             return list(out.result or []) if out.ok else []
         except Exception:  # noqa: BLE001 - never let a reminder check break a turn
             return []
+
+    def cut_short(self, said: str, got_out: str) -> None:
+        """They talked over a reply. Remember only what was spoken aloud, or the next answer
+        will lean on something nobody heard."""
+        last = self.history[-1] if self.history else {}
+        if last.get("role") == "assistant" and last.get("content") == said:
+            last["content"] = f"{got_out}... (They interrupted here and did not hear the rest.)".lstrip(". ")
 
     def close(self, summary: str | None = None) -> None:
         """Store what this session was about, so the next one can open knowing.

@@ -38,7 +38,6 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "scripts"))
 load_dotenv(ROOT / ".env", override=True)
 
 from livekit.agents import (  # noqa: E402
@@ -60,7 +59,7 @@ class WhisperSTT(stt.STT):
 
     Non-streaming: LiveKit's VAD cuts the utterance, the turn detector decides it is
     finished, and the whole buffer is transcribed once - the same shape as
-    nimbus_live.py, with the same anti-hallucination thresholds (smoke_test.transcribe).
+    nimbus_live.py, with the same anti-hallucination thresholds (nimbus.speech.transcribe).
     """
 
     def __init__(self) -> None:
@@ -69,7 +68,7 @@ class WhisperSTT(stt.STT):
 
     async def _recognize_impl(self, buffer, *, language=None,
                               conn_options: APIConnectOptions = DEFAULT_API_CONNECT_OPTIONS):
-        import smoke_test as st
+        from nimbus import speech as st
 
         frame = utils.merge_frames(buffer)
         pcm = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
@@ -92,9 +91,9 @@ class KokoroTTS(tts.TTS):
     """The persona's own voice (Kokoro / Piper / fx / blend), rendered locally."""
 
     def __init__(self, voice: str) -> None:
-        import smoke_test as st
+        from nimbus import speech as st
 
-        self._render, sr = st._load_voice(voice)
+        self._render, sr = st.load_voice(voice)
         super().__init__(capabilities=tts.TTSCapabilities(streaming=False),
                          sample_rate=sr, num_channels=1)
 

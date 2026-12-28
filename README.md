@@ -30,7 +30,8 @@ questions were spoken by a synthetic voice, fed in as microphone audio. The oran
 | "Open the calculator and work out 12 times 8" | does it step by step, then checks the answer is on the screen |
 | **"Look but don't touch"** | **stops every action at once, until you give control back** |
 
-Interrupt it whenever you like. It listens in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`).
+Talk over it and it stops, usually within a second. A cough or a "mm-hm" only makes it pause,
+then it carries on. It listens in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`).
 
 ## Why it is different
 
@@ -160,11 +161,12 @@ The full list, with the code and test behind each rule, is in [SECURITY.md](SECU
 A README that only lists strengths is an advertisement.
 
 - **It obeys any voice it hears.** It does not recognise its owner yet.
-- **GATE-M1 latency has not passed, and the last run did not measure what it meant to.**
-  50 exchanges were recorded (Aug 2026): p50 3.05 s against a 2.0 s gate, echo half
-  PASS. But 0 of 50 transcripts matched the prompt — the microphone was hearing the
-  room, not the person reading the script. It needs re-running in a quiet room on the
-  re-censused routes: `uv run scripts/gate_m1.py --reset`, then `uv run scripts/gate_m1.py`.
+- **Talking over it is new, and tested with synthetic voices only.** It has not been tried in a
+  real room. With loud speakers and a quiet voice it can miss you: speak up, or wear headphones.
+  Put `NIMBUS_INTERRUPT=0` in `.env` to turn it off.
+- **Its speed with a real person is not proven.** The last run with a real microphone (Aug 2026)
+  took 3.05 s for a typical reply, against a 2.0 s goal, and the microphone was hearing the room
+  rather than the script. `scripts/bench_live.py` measures today's version with a synthetic voice.
 - **Free tiers decay.** By Dec 2026 Groq had retired Llama 3.x, Ollama Cloud had gone
   paid and the NIM key 403'd on everything; the route table had quietly shrunk to two
   working hosted models. `uv run scripts/route_census.py` re-checks every route with a
@@ -210,7 +212,7 @@ servers. Their tools are confirm-class unless you mark them safe.
 ### Verify it
 
 ```powershell
-uv run scripts/verify_all.py          # 34 offline checks, a few minutes, no keys needed
+uv run scripts/verify_all.py          # 35 offline checks, a few minutes, no keys needed
 uv run scripts/verify_all.py --live   # plus real providers
 ```
 

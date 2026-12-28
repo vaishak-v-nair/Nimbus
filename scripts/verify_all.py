@@ -91,6 +91,8 @@ OFFLINE = [
           "live state served to the window, NOT to the network or a website"),
     Check("working ahead", ["scripts/test_ahead.py"],
           "replies start sooner; a wrong guess never loses a word or a tool"),
+    Check("interruption", ["scripts/test_interrupt.py"],
+          "talking over it stops it; its own echo, a cough or a mm-hm does not"),
     Check("control", ["scripts/test_control.py"],
           "hands off means hands off; a yes covers one thing; read text gives no orders"),
     Check("reception demo", ["demo/eval_reception.py"],

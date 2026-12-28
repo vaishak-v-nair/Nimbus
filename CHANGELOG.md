@@ -9,6 +9,10 @@ The first version meant for someone other than its author.
 - **Security: websites could read your conversations.** The window's local data server
   answered any page open in the browser. It now answers only the Nimbus window.
 - **Security: updated libraries** with known flaws, two of them critical (brotli, certifi).
+- **You can talk over it.** It stops, listens, and remembers only what it had said aloud. A
+  cough or a "mm-hm" pauses it, then it carries on. It never takes its own voice for a "confirm".
+- **Smaller:** old experiments and one-off scripts are gone, and the hearing and voice code moved
+  out of a test script into `nimbus/speech.py`.
 - **Fixed: a spoken "confirm" was ignored.** Speech recognition writes "Confirm." and the
   full stop made it look like a stray sound, so nothing risky could be approved by voice.
 - **Fixed: asking about your notes read raw code aloud.** It now reads the note.

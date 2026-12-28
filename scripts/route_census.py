@@ -1,6 +1,6 @@
 """Route census — a REAL tool call against every candidate, timed, in one table.
 
-Why this exists next to probe_models.py: on 2026-12-19 probe_models reported Gemini
+Why it calls instead of listing: on 2026-12-19 a list-based check reported Gemini
 3.5 as NOT FOUND while Google's own catalog listed it. Existence checks compare ids,
 and ids get prefixed ("models/..."), aliased and renamed. The only check that cannot
 lie is the one the assistant actually depends on: send a tool, get a tool call back.

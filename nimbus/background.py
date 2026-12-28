@@ -204,10 +204,10 @@ class Scheduler:
         if self._thread:
             self._thread.join(timeout=2)
 
-    def drain(self) -> list[Announcement]:
+    def drain(self, limit: int | None = None) -> list[Announcement]:
         """Whatever the worker wants said. The voice loop plays these between turns,
         so background work can never talk over the person."""
         items = []
-        while not self.out.empty():
+        while not self.out.empty() and (limit is None or len(items) < limit):
             items.append(self.out.get())
         return items

@@ -53,13 +53,12 @@ NAMES = {"yaml": "pyyaml", "dotenv": "python-dotenv", "sklearn": "scikit-learn",
          "pil": "pillow", "webrtcvad": "webrtcvad-wheels", "faster_whisper": "faster-whisper",
          "kokoro_onnx": "kokoro-onnx", "piper": "piper-tts", "yt_dlp": "yt-dlp"}
 # Behind an optional extra or a separate install, and each says so when it is missing.
-OPTIONAL = {"torch", "TTS", "funasr", "pyarrow", "livekit", "smoke_test", "cuda_dlls",
+OPTIONAL = {"torch", "TTS", "funasr", "pyarrow", "livekit",
             "nimbus", "nimbus_live", "nimbus_service", "ctranslate2"}
 deps = {re.match(r"[A-Za-z0-9_-]+", d)[0].lower() for d in
         tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))["project"]["dependencies"]}
 missing = {}
-for f in [*ROOT.glob("nimbus/**/*.py"), ROOT / "nimbus_live.py", ROOT / "nimbus_service.py",
-          ROOT / "scripts" / "smoke_test.py"]:
+for f in [*ROOT.glob("nimbus/**/*.py"), ROOT / "nimbus_live.py", ROOT / "nimbus_service.py"]:
     for n in ast.walk(ast.parse(f.read_text("utf-8"))):
         mods = ([a.name for a in n.names] if isinstance(n, ast.Import) else
                 [n.module] if isinstance(n, ast.ImportFrom) and not n.level else [])
@@ -162,7 +161,7 @@ check(ask("/api/key", {"provider": "__class__", "key": SECRET})[0] == 400
       and ask("/api/serve", {})[0] == 400, "nothing but the listed actions can be called")
 
 import numpy as np  # noqa: E402
-import smoke_test as st  # noqa: E402
+from nimbus import speech as st  # noqa: E402
 
 st.transcribe = lambda a: "hello nimbus"
 check("Nothing came through" in ask("/api/hear", {})[1]["message"], "a silent microphone is explained")

@@ -21,7 +21,7 @@ for var in ("NIMBUS_VOICE", "NIMBUS_LANG", "NIMBUS_PERSONA", "SMOKE_TTS_VOICE"):
 
 import yaml  # noqa: E402
 
-import smoke_test as st  # noqa: E402
+from nimbus import speech as st  # noqa: E402
 from nimbus.agent import load_persona  # noqa: E402
 from nimbus_live import Mouth  # noqa: E402
 
@@ -49,7 +49,7 @@ else:
 
     socket.socket.connect = refuse
     socket.create_connection = refuse
-    render, sr = st._load_voice(GEORGE)
+    render, sr = st.load_voice(GEORGE)
     t = time.perf_counter()
     a = render("I'm here.")
     cold = (time.perf_counter() - t) * 1000

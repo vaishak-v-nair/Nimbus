@@ -8,7 +8,7 @@
 # something TRUE about Nimbus rather than bolted on. A personality that contradicts the
 # product ("bubbly!" on a tool that refuses to invent facts) reads as fake within a day.
 #
-# Switch with:  NIMBUS_PERSONA=cloud uv run scripts/persona_demo.py
+# Switch with:  NIMBUS_PERSONA=cloud nimbus start
 
 default: cloud
 

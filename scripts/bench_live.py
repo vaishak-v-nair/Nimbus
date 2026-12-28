@@ -34,14 +34,14 @@ def main() -> int:
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
     import nimbus_live as live
-    import smoke_test as st
+    from nimbus import speech as st
     from nimbus import Agent
     from nimbus.agent import load_persona
     if args.models:
         st.MODELS = args.models
     st.QUIET = True
     prompt, voice = load_persona(None)
-    render, sr = st._load_voice(voice)
+    render, sr = st.load_voice(voice)
     st.transcribe(np.zeros(16000, dtype=np.float32))
     agent = Agent(system=prompt)
     # Measuring must not press anything on the PC it runs on.

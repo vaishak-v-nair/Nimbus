@@ -5,7 +5,7 @@ to something a person actually heard:
 
   for_speech()          strips markdown, reopens glued sentences, collapses the
                         degeneration loops a model sometimes falls into
-  _split_first_clause() breaks a long opening sentence so the first audio arrives
+  split_first_clause() breaks a long opening sentence so the first audio arrives
                         sooner
 
 Neither had a test. Both change what a person hears, which makes "it sounded fine
@@ -22,8 +22,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.smoke_test import (FIRST_CLAUSE_MAX, FIRST_CLAUSE_MIN,  # noqa: E402
-                                _split_first_clause, for_speech)
+from nimbus.speech import (FIRST_CLAUSE_MAX, FIRST_CLAUSE_MIN,  # noqa: E402
+                                split_first_clause, for_speech)
 
 results: list[bool] = []
 
@@ -62,7 +62,7 @@ def main() -> int:
     print("\nThe first clause is spoken first — when that actually helps")
     long_one = ["I can't stick the calculator on screen, but I can open the "
                 "Calculator app for you if that helps."]
-    out = _split_first_clause(list(long_one))
+    out = split_first_clause(list(long_one))
     check(len(out) == 2 and out[0].endswith(","),
           f"a long opening sentence is cut at its comma: {out[0]!r}")
     check(out[0] + " " + out[1] == long_one[0],
@@ -71,31 +71,31 @@ def main() -> int:
           "the spoken chunk is long enough to carry prosody, not a stutter")
 
     conj = ["I have no camera or visual feed so I can't observe what you are doing."]
-    out = _split_first_clause(list(conj))
+    out = split_first_clause(list(conj))
     check(len(out) == 2 and out[1].startswith("so"),
           f"cuts BEFORE a conjunction, not after: {out!r}")
 
     print("\nShort replies are left whole — chopping them only costs naturalness")
     for short in (["Paused."], ["It's 10:48 PM."],
                   ["I'm doing well, thanks for asking."]):
-        out = _split_first_clause(list(short))
+        out = split_first_clause(list(short))
         check(out == short, f"unchanged: {short[0]!r}")
     check(len("I'm doing well, thanks for asking.") <= FIRST_CLAUSE_MAX,
           "the threshold is above a normal conversational sentence")
 
     print("\nNo split leaves a fragment too small to be worth speaking")
     tail = ["This one is a reasonably long opening sentence indeed, ok."]
-    out = _split_first_clause(list(tail))
+    out = split_first_clause(list(tail))
     check(out == tail, "a cut leaving almost nothing behind is refused")
-    check(_split_first_clause([]) == [], "empty input is safe")
-    check(_split_first_clause(["No commas here at all in this long sentence okay"])
+    check(split_first_clause([]) == [], "empty input is safe")
+    check(split_first_clause(["No commas here at all in this long sentence okay"])
           == ["No commas here at all in this long sentence okay"],
           "nothing to cut on means no cut")
 
     print("\nInput health is judged in BOTH directions")
     import numpy as np
 
-    from scripts.smoke_test import audio_health
+    from nimbus.speech import audio_health
 
     t = np.linspace(0, 1, 16000, dtype=np.float32)
     quiet = (np.sin(2 * np.pi * 200 * t) * 0.01).astype(np.float32)

@@ -8,7 +8,7 @@ launched, answers without a key press, and is still there an hour later.
 This is that: one process, running until you stop it.
 
   - listens continuously and decides for itself when you started and stopped talking
-  - never listens while it is speaking, so it cannot interrupt itself
+  - can be talked over, without being interrupted by its own voice (nimbus/interrupt.py)
   - remembers across restarts, and opens by telling you where you left off
   - volunteers reminders when they come due
   - notices repeated actions and offers to learn them
@@ -21,10 +21,12 @@ Run:  uv run nimbus_live.py
 from __future__ import annotations
 
 import argparse
+import os
 import queue
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -34,10 +36,13 @@ from rich.console import Console
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "scripts"))
 
 console = Console()
 
+from nimbus import speech  # noqa: E402
+from nimbus.interrupt import EchoGuard, is_hush, meant  # noqa: E402
+from nimbus.listen import worth_answering  # noqa: E402
+from nimbus.speech import spoken_pieces  # noqa: E402
 from nimbus.tasks import classify  # noqa: E402
 from nimbus.traces import failover_depth  # noqa: E402
 from nimbus.wake import command as wake_command  # noqa: E402
@@ -90,26 +95,39 @@ class Ear:
         self.stream.close()
 
     def mute(self, on: bool) -> None:
-        """Deaf while speaking. Half-duplex is a deliberate choice: measured AEC gives
-        22-33 dB, enough below ~50% volume but not above it, and an assistant that
-        interrupts itself is worse than one you cannot interrupt."""
+        """Deaf: while speaking without interruption, and while the room settles after."""
         if on:
             self.muted.set()
-            with self.q.mutex:
-                self.q.queue.clear()
+            self.forget()
         else:
             self.muted.clear()
 
-    def listen(self, interrupt=lambda: False) -> np.ndarray | None:
+    def forget(self) -> None:
+        with self.q.mutex:
+            self.q.queue.clear()
+
+    def waiting(self) -> list[bytes]:
+        """Every frame heard since last asked, without waiting for more."""
+        out = []
+        while True:
+            try:
+                out.append(self.q.get_nowait())
+            except queue.Empty:
+                return out
+
+    def listen(self, interrupt=lambda: False, started: list[bytes] | None = None
+               ) -> np.ndarray | None:
         """Block until a complete utterance has been spoken, then return it.
 
         Returns None early if `interrupt()` turns true while nobody is talking. Without
         that, anything finished in the background waited in silence until you happened
         to speak - which is exactly when you no longer needed telling.
+
+        `started` is speech already under way: somebody began talking over a reply.
         """
         preroll: list[bytes] = []
-        voiced: list[bytes] = []
-        speaking = False
+        voiced: list[bytes] = list(started or [])
+        speaking = bool(started)
         run_start = run_silence = 0
         t0 = time.time()
 
@@ -199,37 +217,25 @@ class Ahead:
         return (guess or self.pool.submit(self._timed, audio)).result()
 
 
-def spoken_pieces(text: str) -> list[str]:
-    """The pieces a reply is spoken in, the first one short so it starts soon."""
-    import re
-
-    import smoke_test as st
-
-    text = st.for_speech(text)
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()] or [text]
-    return st._split_first_clause(sentences)
-
-
 class Mouth:
-    """The voice, streamed sentence by sentence, with the mic deaf throughout.
+    """The voice, streamed sentence by sentence.
 
-    Loading is delegated to smoke_test._load_voice rather than duplicated here. This
-    class used to construct PiperVoice directly, which meant switching the persona to
-    a Kokoro voice would have had it look for "models/kokoro:af_heart.onnx" and fail —
-    the same shape as the endpointing bug, where two copies of one job drifted apart
-    and only one of them got fixed.
+    Give it `hear` (audio in, text out) and it can be talked over. Without it the microphone
+    is deaf while it speaks, as it always used to be.
     """
+
+    BLOCK_S = 0.03
+    REWIND_S = 0.4       # after a false alarm, go back this far so no word is lost
 
     # Exactly the units say() renders: one entry per sentence.
     STOCK = ("Yes?", "I'm here.", "Going quiet.", "Say hey Nimbus when you need me.",
              "Goodbye.")
 
-    def __init__(self, ear: Ear, voice: str = "kokoro:bm_george") -> None:
-        import smoke_test as st
-
-        self.render, self.sr = st._load_voice(voice)
+    def __init__(self, ear: Ear, voice: str = "kokoro:bm_george", hear=None) -> None:  # noqa: ANN001
+        self.render, self.sr = speech.load_voice(voice)
         self.name = voice
-        self.ear = ear
+        self.ear, self.hear, self.guard = ear, hear, EchoGuard()
+        self.got_out = ""        # what was spoken aloud before an interruption
 
     def prepare(self, text: str) -> None:
         """Voice the opening of a reply that is still being written. say() then finds it
@@ -255,24 +261,99 @@ class Mouth:
 
         threading.Thread(target=run, daemon=True, name="voice-warm").start()
 
-    def say(self, text: str) -> None:
-        sentences = spoken_pieces(text)
+    def say(self, text: str) -> str | None:
+        """Speak. Returns what somebody said over it, or None if it was heard out."""
+        pieces = spoken_pieces(text)
+        if self.hear:
+            return self._say_listening(pieces)
         self.ear.mute(True)
         try:
-            # Synthesise the FIRST sentence, start it playing, then synthesise the rest
-            # while it plays. Time-to-first-audio must not grow with the length of the
-            # answer — which matters far more with Kokoro at ~1.5s a sentence than it
-            # did with Piper at 160ms.
-            first = self.render(sentences[0])
-            sd.play(first, self.sr)
-            for s in sentences[1:]:
+            # The FIRST piece starts playing before the rest exists, so the wait does not
+            # grow with the length of the answer.
+            sd.play(self.render(pieces[0]), self.sr)
+            for s in pieces[1:]:
                 chunk = self.render(s)      # rendered while the previous one plays
                 sd.wait()
                 sd.play(chunk, self.sr)
             sd.wait()
         finally:
-            time.sleep(0.25)          # let the room settle before trusting the mic again
-            self.ear.mute(False)
+            self._settle()
+        return None
+
+    def _settle(self) -> None:
+        self.ear.mute(True)
+        time.sleep(0.25)          # let the room settle before trusting the mic again
+        self.ear.mute(False)
+
+    def _say_listening(self, pieces: list[str]) -> str | None:
+        step = int(self.sr * self.BLOCK_S)
+        recent: deque[bytes] = deque(maxlen=30)          # 0.9 s, to catch their first word
+        first = self.render(pieces[0])
+        self.guard.new_reply()
+        out = sd.OutputStream(samplerate=self.sr, channels=1, dtype="float32")
+        out.start()
+        self.ear.forget()        # count both sounds from the same moment
+        silence = np.zeros(step, dtype=np.float32)
+        ends = time.perf_counter()                       # when what we have written runs out
+
+        def play(block: np.ndarray) -> None:
+            nonlocal ends
+            # A busy PC leaves gaps in the sound. Count them, or we lose our place.
+            while time.perf_counter() - ends > self.BLOCK_S:
+                self.guard.played(silence, self.sr)
+                ends += self.BLOCK_S
+            out.write(block.reshape(-1, 1))
+            self.guard.played(block, self.sr)
+            ends += self.BLOCK_S
+
+        pool = ThreadPoolExecutor(1, thread_name_prefix="voice")
+        said = None
+        try:
+            coming = [pool.submit(self.render, s) for s in pieces[1:]]
+            for i, piece in enumerate(pieces):
+                while i and not coming[i - 1].done():
+                    play(silence)                        # not rendered yet
+                audio = coming[i - 1].result() if i else first
+                # Whole blocks only: a short one would put us ahead of the microphone.
+                audio = np.pad(np.asarray(audio, dtype=np.float32), (0, -len(audio) % step))
+                at = 0
+                while at < len(audio):
+                    block = audio[at:at + step]
+                    play(block)
+                    at += len(block)
+                    if not self._talked_over(recent):
+                        continue
+                    out.abort()                          # silent now, not at the next pause
+                    said = meant(self._hear_out(recent), " ".join(pieces))
+                    if said:
+                        self.got_out = " ".join(pieces[:i] + [
+                            piece[:int(len(piece) * at / len(audio))].rpartition(" ")[0]]).strip()
+                        return said
+                    self.guard.false_alarm()
+                    recent.clear()
+                    at = max(0, at - int(self.sr * self.REWIND_S))
+                    out.start()
+                    self.ear.forget()
+                    ends = time.perf_counter()
+            out.stop()                                   # waits for the last of it to play
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+            out.close()
+            if not said:
+                self._settle()
+        return None
+
+    def _talked_over(self, recent: deque[bytes]) -> bool:
+        for frame in self.ear.waiting():
+            recent.append(frame)
+            mic = np.frombuffer(frame, dtype=np.int16) / 32768.0
+            if self.guard.heard(mic, SR, self.ear.vad.is_speech(frame, SR)):
+                return True
+        return False
+
+    def _hear_out(self, recent: deque[bytes]) -> str | None:
+        audio = self.ear.listen(started=list(recent))
+        return self.hear(audio) if audio is not None else None
 
 
 def main() -> int:
@@ -286,6 +367,8 @@ def main() -> int:
                     help="answer everything, no wake word (the old behaviour)")
     ap.add_argument("--follow-up-s", type=float, default=25.0,
                     help="seconds after a reply during which no wake word is needed")
+    ap.add_argument("--no-interrupt", action="store_true",
+                    help="stop listening while Nimbus speaks (very loud speakers)")
     ap.add_argument("--hud", action="store_true",
                     help="serve live state on 127.0.0.1 for the HUD window")
     args = ap.parse_args()
@@ -315,8 +398,7 @@ def main() -> int:
     from nimbus.resilience import ahead_of_background_work
     ahead_of_background_work()
 
-    import smoke_test as st
-    st.QUIET = True          # silence per-utterance STT logging
+    speech.QUIET = True          # silence per-utterance STT logging
     from nimbus import Agent
     from nimbus.agent import load_persona
 
@@ -336,6 +418,7 @@ def main() -> int:
     from nimbus.background import Announcement, Scheduler
     from nimbus.hands.task import DesktopRunner
     from nimbus.tools import autonomy, hands
+    from nimbus.tools.hands import task_running
     scheduler = Scheduler(agent.executor)
     autonomy.attach(scheduler)
     scheduler.start()
@@ -348,9 +431,10 @@ def main() -> int:
         console.print("[dim]sandbox: NOCA is installed[/dim]")
 
     ear = Ear(args.aggressiveness)
-    mouth = Mouth(ear, voice)
-    st.transcribe(np.zeros(SR, dtype=np.float32))     # load STT before the first word
-    ahead = Ahead(ear, st.transcribe)
+    speech.transcribe(np.zeros(SR, dtype=np.float32))     # load STT before the first word
+    ahead = Ahead(ear, speech.transcribe)
+    deaf = args.no_interrupt or args.push_to_talk or os.environ.get("NIMBUS_INTERRUPT") == "0"
+    mouth = Mouth(ear, voice, None if deaf else ahead.hear)
     ear.on_start = agent.router.touch          # connect while they are still talking
     agent.on_opening = mouth.prepare
     ear.start()
@@ -378,11 +462,20 @@ def main() -> int:
         overdue = "; ".join(f"{t}, {ago(w)} minutes ago" for _i, t, w in missed[:3])
         hello = f"{hello} While I was away: {overdue}."
 
+    said_over: str | None = None     # what they said over the last thing we said
+
+    def say(text: str) -> None:
+        nonlocal said_over, last_spoke_at
+        said_over = mouth.say(text)
+        last_spoke_at = time.time()          # the follow-up window starts when we finish
+        if said_over:
+            agent.cut_short(text, mouth.got_out)
+
+    last_spoke_at = 0.0
     console.print(f"[bold green]nimbus:[/bold green] {hello}")
-    mouth.say(hello)
+    say(hello)
     mouth.warm()
     # The greeting counts as having just spoken, so the first reply needs no wake word.
-    last_spoke_at = time.time()
     # Spoken lifecycle: "go to sleep" parks it, "wake up" / "hey Nimbus" revives it.
     # Distinct from the follow-up window - sleep is chosen, not timed out.
     asleep = False
@@ -402,23 +495,31 @@ def main() -> int:
                 ear.mute(False)
 
             # Speak anything the background worker finished while you were quiet.
-            for ann in scheduler.drain():
-                console.print(f"[bold green]nimbus:[/bold green] {ann.text}  [dim](background)[/dim]")
-                mouth.say(ann.text)
-                # It just spoke to you, so your answer needs no "hey Nimbus" - above
-                # all the word "confirm", which a waiting task is listening for.
-                last_spoke_at = time.time()
+            # It just spoke to you, so your answer needs no "hey Nimbus" - above all the
+            # word "confirm", which a waiting task is listening for.
+            while not said_over and (anns := scheduler.drain(1)):
+                console.print(f"[bold green]nimbus:[/bold green] {anns[0].text}  [dim](background)[/dim]")
+                say(anns[0].text)
 
             hud.set(status="idle", awake=(time.time() - last_spoke_at) < args.follow_up_s)
-            audio = ear.listen(interrupt=lambda: not scheduler.out.empty() or bool(stop))
-            if audio is None or len(audio) < SR // 3:
-                continue
-
-            hud.set(status="listening")
             t0 = time.perf_counter()
-            heard = ahead.hear(audio)
-            if not heard:
-                continue
+            if said_over:
+                heard, said_over = said_over, None
+                if is_hush(heard) and not task_running():
+                    # "Stop" said over a reply means the reply. Not the music.
+                    console.print(f"[bold]you:[/bold]    {heard} [dim](stopped talking)[/dim]")
+                    agent.executor.drop_question()
+                    continue
+            else:
+                audio = ear.listen(interrupt=lambda: not scheduler.out.empty() or bool(stop))
+                if audio is None or len(audio) < SR // 3:
+                    continue
+
+                hud.set(status="listening")
+                t0 = time.perf_counter()
+                heard = ahead.hear(audio)
+                if not heard:
+                    continue
 
             # SPOKEN LIFECYCLE, before anything else - including the wake logic and
             # the always-on flag. "Go to sleep" is an instruction about attention
@@ -429,16 +530,15 @@ def main() -> int:
             if cmd == "sleep":
                 if not asleep:
                     asleep = True
-                    last_spoke_at = 0.0
                     console.print("[bold]you:[/bold]    (sleep)")
                     hud.set(status="idle", awake=False)
-                    mouth.say("Going quiet. Say hey Nimbus when you need me.")
+                    say("Going quiet. Say hey Nimbus when you need me.")
+                    last_spoke_at = 0.0
                 continue
             if cmd == "wake":
                 asleep = False
                 console.print("[bold]you:[/bold]    (wake)")
-                mouth.say("I'm here.")
-                last_spoke_at = time.time()
+                say("I'm here.")
                 continue
             if asleep:
                 w = wake_detect(heard)
@@ -448,8 +548,7 @@ def main() -> int:
                 asleep = False
                 heard = w.remainder
                 if not heard:
-                    mouth.say("Yes?")
-                    last_spoke_at = time.time()
+                    say("Yes?")
                     continue
 
             # THE WAKE WORD. Until now Nimbus answered every sentence spoken near it,
@@ -467,14 +566,12 @@ def main() -> int:
                     if not heard:
                         # Name alone: acknowledge and listen, do not route it anywhere.
                         console.print("[bold]you:[/bold]    (wake)")
-                        mouth.say("Yes?")
-                        last_spoke_at = time.time()
+                        say("Yes?")
                         continue
                 elif not awake:
                     console.print(f"[dim]  (not addressed: {heard[:48]})[/dim]")
                     continue
 
-            from nimbus.listen import worth_answering
             if not worth_answering(heard):
                 continue
             console.print(f"[bold]you:[/bold]    {heard}")
@@ -492,7 +589,6 @@ def main() -> int:
             hud.set(status="thinking", heard=heard, said="", tools=[],
                     latency_ms=0.0, awake=True, consulting=consulting)
             result = agent.turn(heard)
-            last_spoke_at = time.time()
             hud.set(status="speaking", said=result.text or "",
                     tools=[s.tool for s in result.steps],
                     latency_ms=result.first_token_ms,
@@ -508,7 +604,7 @@ def main() -> int:
                           f"   [dim]{took:.2f}s"
                           + (f" · {', '.join(s.tool for s in result.steps)}" if result.steps else "")
                           + "[/dim]")
-            mouth.say(result.text)
+            say(result.text)
 
     except KeyboardInterrupt:
         console.print("\n[dim]saving...[/dim]")
