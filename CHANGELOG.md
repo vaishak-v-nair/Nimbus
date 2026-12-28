@@ -17,5 +17,6 @@ The first version meant for someone other than its author.
 - **Smaller:** about 0.5 GB of libraries instead of 5.4 GB. Training is now an extra.
 - **Corrected:** remembered facts that fit a question are sent with it to the online model.
   The README said otherwise. Setup now lets you turn that off.
+- **Fixed:** in a source checkout, `nimbus` no longer replaces libraries the training extra needs.
 - Without a capable NVIDIA card, a smaller hearing model is used.
 - `NIMBUS_BRAIN_EXTRA` no longer has a default; set it to search other note folders.

@@ -11,8 +11,12 @@ if exist "%APP%.installed.json" (
   ".venv\Scripts\python.exe" -m nimbus %*
   exit /b
 )
-rem A developer's checkout: uv keeps the libraries matched to the code.
-if /i "%~1"=="update" (git -C "%APP%." pull --ff-only & exit /b)
+rem A developer's checkout: uv keeps the libraries matched to the code - except where the
+rem training libraries were added (scripts/setup_training.py). They need older versions of
+rem some of the same libraries, so matching would break them without a word.
+set "SYNC="
+if exist "%APP%.venv\Lib\site-packages\trl" set "SYNC=--no-sync"
+if /i "%~1"=="update" (git -C "%APP%." pull --ff-only & (if defined SYNC echo Libraries were left as they are, because the training ones are installed.) & exit /b)
 if /i "%~1"=="uninstall" (echo This is a source checkout. Delete the folder to remove it. & exit /b 1)
 cd /d "%APP%"
-uv run --quiet python -m nimbus %*
+uv run --quiet %SYNC% python -m nimbus %*
