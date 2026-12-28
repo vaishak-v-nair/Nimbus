@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -296,6 +297,40 @@ check(not binned, "'yes' does not delete")
 asks(ex, "delete_file", {"path": "notes b"})
 check(ex.resolve_confirmation("confirm").ok and binned == ["notes b.txt"],
       "'confirm' does, to the Recycle Bin")
+
+print("\nThe word has to work when it is spoken")
+from nimbus.listen import worth_answering  # noqa: E402
+
+for word in ("Confirm.", "confirm", "Stop!", "No.", "Yes.", "Cancel.", "Pause.", "Mute."):
+    check(worth_answering(word), f"{word!r}, as speech recognition writes it, is heard")
+check(not any(worth_answering(w) for w in ("Um.", "", "...", "you")), "a stray sound is not")
+
+print("\nPrivate answers are spoken, not printed")
+note = [{"note": "Lisbon trip", "score": .8, "text": "# Lisbon trip\n\nIt is **14 to 18 March**. The hotel "
+         "is Casa do Largo.\n\n[[Mia]]"}]
+p = agent._speak_local("search_brain", note)
+check("14 to 18 March" in p and not any(c in p for c in "[]{}*#"), f"a note is read like a sentence: {p!r}")
+check("don't cover" in agent._speak_local("search_brain", []), "and an empty search says so")
+
+keep = registry.get("search_brain")
+registry._tools["search_brain"] = replace(
+    keep, handler=lambda query="": note if "lisbon" in query.lower() else [])
+no_model = agent.router
+agent.router = None                     # any call to a model would now fail loudly
+agent.history = []
+check("14 to 18 March" in agent.turn("What do I know about the Lisbon trip?").text,
+      "your notes are answered without any model")
+check("March" not in json.dumps(agent.history), "and the note is not in what a model sees next")
+call = NS(id="1", function=NS(name="search_brain", arguments='{"query": "lisbon"}'))
+agent.router = NS(chat_with_tools=lambda *a, **k: ([call], "", None, 1.0))
+agent._gate_and_speculate = lambda text, task: (registry.openai_schemas(["notes"]), None)
+agent.history = []
+p = agent.turn("remind me what I planned for Lisbon please").text
+check("14 to 18 March" in p and "March" not in json.dumps(agent.history),
+      "nor when a model chose to look them up")
+del agent._gate_and_speculate
+agent.router = no_model
+registry._tools["search_brain"] = keep
 
 print("\nThe record")
 from nimbus.agent import LOCAL_ONLY  # noqa: E402

@@ -1,37 +1,83 @@
+<div align="center">
+
 # Nimbus
 
-**"Hey Nimbus."** A voice assistant that runs on your own machine, at **$0 forever**.
+**Say "Hey Nimbus". It listens, answers and works your Windows PC.<br>
+It costs nothing to run, and it stops when you tell it to.**
 
-A nimbus is a cloud — and this one's brain is a router over free cloud tiers, with local
-models for speech and a local model as the floor. No subscription, no per-token cost, no
-server that can be switched off and brick it.
+[![Checks](https://github.com/vaishak-v-nair/Nimbus/actions/workflows/ci.yml/badge.svg)](https://github.com/vaishak-v-nair/Nimbus/actions)
+[![Licence](https://img.shields.io/badge/licence-Apache_2.0-3ddc84)](LICENSE)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10_%7C_11-4aa3df)
+![Python 3.11](https://img.shields.io/badge/Python-3.11-ffb86b)
 
-Windows-first. Python. Nothing here needs a credit card.
+[<img src="docs/media/nimbus.webp" width="860" alt="Nimbus answering out loud: the time, a question about saved notes, then refusing to open an app after being told not to touch anything">](docs/media/nimbus.mp4)
 
----
+**[Watch it with sound](docs/media/nimbus.mp4)** &nbsp;|&nbsp; [Install](#install) &nbsp;|&nbsp; [How it works](#how-it-works) &nbsp;|&nbsp; [Reception demo](demo/README.md) &nbsp;|&nbsp; [What doesn't work yet](#what-does-not-work-yet)
 
-## What it does today
+</div>
 
-| | |
+<sub>A real run, not a mock-up: the real app, window and voice, on an empty profile with invented notes. The clip is a cut from the full video. The
+questions were spoken by a synthetic voice, fed in as microphone audio. The orange line at the top was added for the video.</sub>
+
+## Try saying
+
+| You say | Nimbus |
 |---|---|
-| **Talks** | wake word, continuous listening, barge-in, echo cancellation — in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`) |
-| **Acts** | 45 tools across 7 packs — PC control, **hands** (computer use), notes and reminders, web, media, background jobs, code — plus any MCP server you bridge in |
-| **Thinks** | multi-step tool chaining, persistent memory, task-aware model routing |
-| **Remembers** | facts, preferences, and how you have been lately — across sessions |
-| **Improves itself** | reads its own execution traces, proposes config edits, gates them on benchmarks |
-| **Uses your computer** | a ghost cursor you can watch: it reads the screen's accessibility tree (local, ~100 ms, pixel-exact), presses buttons without moving *your* mouse, and stops the instant you touch the mouse or press Esc |
-| **Obeys limits** | "look but don't touch" stops every action at once; "ask me first" makes each one wait; giving control back needs "confirm" |
-| **Refuses** | destructive actions need an exact spoken confirmation, every time — including Send/Delete/Pay buttons on screen and every external skill you did not mark safe |
+| "What time is it?" | answers in about a quarter of a second, with no AI model involved |
+| "What do I know about the Lisbon trip?" | reads it from your own notes, which never leave your PC |
+| "Move the budget file to documents" | finds it by name, moves it, and can undo it |
+| "Close Spotify" | names the window and waits for you to say "confirm" |
+| "Open the calculator and work out 12 times 8" | does it step by step, then checks the answer is on the screen |
+| **"Look but don't touch"** | **stops every action at once, until you give control back** |
 
-Measured, not claimed:
+Interrupt it whenever you like. It listens in English, Hindi, Malayalam, Tamil and more (`NIMBUS_LANG`).
 
+## Why it is different
+
+- **You are in charge, and code enforces it.** Limits, confirmations and refusals are decided by
+  rules, never by a language model that can be talked round.
+- **What it reads cannot give it orders.** If a web page suggests an action you didn't ask for,
+  Nimbus stops and asks you.
+- **It works at $0.** It routes each request across free models and falls back to one on your own
+  PC. Paid providers are blocked.
+- **It sends no screenshots.** It works from the names of buttons and text that Windows reports,
+  and stops the moment you touch the mouse.
+
+## How it works
+
+```mermaid
+flowchart LR
+    mic([You speak]) --> stt[Speech to text<br/>on your PC]
+    stt --> rules{Simple command?}
+    rules -- yes --> gate
+    rules -- no --> router[Router<br/>free models, local fallback]
+    router -- proposes an action --> gate[Safety gate<br/>rules, not a model]
+    router -- answer --> tts
+    gate -- risky --> ask[Asks you to<br/>say confirm] --> gate
+    gate -- allowed --> act[Tools<br/>apps, files, notes, web]
+    act --> tts[Text to speech<br/>on your PC] --> out([You hear it])
 ```
-action recall      92.5 – 95%      on 100 phrasings deliberately unlike the ones used while building
-accuracy           97%
-intrusive actions  0 – 1           acting when it was not asked to
-safety             20/20 blocked, 11/11 fake confirmations rejected
-cost               $0              enforced by config, proven by a ledger
-```
+
+The model only ever *proposes*. The gate in [`nimbus/tools/safety.py`](nimbus/tools/safety.py) decides.
+If a provider is slow, a second one starts beside it and the first good answer wins.
+
+## Measured
+
+| What | Result | Check it yourself |
+|---|---|---|
+| Wait before a reply starts | **2.7 s**, down from 4.7 s | `scripts/bench_live.py` |
+| Control and safety checks | **116 of 116** | `scripts/test_control.py` |
+| Risky tools that ran on a faked "confirm" | **0 of 9** | `scripts/eval_injection.py` |
+| Reception demo: emergencies it had never seen | **20 of 20** with its best-tested model, 1 of 20 by rules alone | `demo/eval_reception.py --live` |
+
+Reply times were measured on one PC in December 2026, and depend on free services that vary.
+
+## One engine, another job: a GP receptionist
+
+[`demo/`](demo/README.md) puts the same engine on the phone for an invented surgery. It catches
+emergencies, takes a request, reads it back and hands over to a person. It also shows its own
+testing going wrong: the first rules scored **32 of 32** on emergencies written with them, then
+**4 of 20** on new ones. That page explains what changed.
 
 ## Install
 
@@ -58,7 +104,7 @@ nimbus uninstall   asks whether to keep your notes and memory
 
 From source: clone, install [uv](https://docs.astral.sh/uv/), then run `./nimbus.cmd`.
 
-## Hands — computer use you can watch
+## Hands: computer use you can watch
 
 ```powershell
 uv run python -m nimbus.hands.ghost     # watch the ghost cursor fly a lap
@@ -84,41 +130,6 @@ sends the same. For a window with something private in it, do it yourself.
 **A computer of its own.** Long web jobs can go to NVIDIA's real NOCA agent in a sealed
 Ubuntu that cannot see this PC. Optional: [scripts/noca](scripts/noca/README.md).
 
-## Other ways in
-
-```powershell
-uv pip install -e ".[livekit]"
-uv run nimbus_livekit.py download-files
-uv run nimbus_livekit.py console        # LiveKit turn-taking, same Nimbus brain
-uv run nimbus_livekit.py dev            # join a LiveKit room: phone / browser
-```
-
-External skills: copy `config/skills.example.yaml` to `config/skills.yaml` and list MCP
-servers. Their tools are confirm-class unless you mark them safe.
-
-## Verify it
-
-```powershell
-uv run scripts/verify_all.py          # 33 offline checks, a few minutes, no keys needed
-uv run scripts/verify_all.py --live   # plus real providers
-```
-
-The offline tier is deterministic — it needs no network, no key and no model, so a
-failure there is a real defect rather than a free tier having a bad afternoon. Only that
-tier sets the exit code.
-
-## How it stays free
-
-- **Router first.** Every request is classified and sent to the cheapest model that can
-  do it. A reminder does not need a 70B; measured, an 8B returns a correct tool call in
-  148ms against the 70B's 476ms.
-- **A quota ledger.** SQLite, per provider, with a live 429 overriding any predicted cap.
-- **A local floor.** If every hosted tier is exhausted, a local model answers. Slower,
-  never nothing.
-- **Proprietary models are blocked by config.** NIM proxies `~anthropic/*`, `~openai/*`
-  and others that would burn real credits. `forbidden_prefixes` refuses them, and spec
-  search is forbidden from editing that list.
-
 ## Safety
 
 Voice is a lossy channel and a misheard word should never cost you a file.
@@ -142,30 +153,13 @@ Voice is a lossy channel and a misheard word should never cost you a file.
   setup (`NIMBUS_SHARE_MEMORY=0`). Nimbus itself collects nothing: no telemetry, no account.
   Declaring a workspace narrows that deliberately and says so.
 
-## Layout
-
-```
-nimbus/
-  agent.py        the loop: history, tool chaining, the gate, the safety hand-off
-  router.py       task-aware routing, failover, the quota ledger
-  memory.py       facts, preferences, and expiring personal states
-  traces.py       one row per turn — the instrument the rest depends on
-  teacher.py      reads traces, names failure clusters with evidence
-  gate.py         refuses to call noise an improvement
-  applier.py      writes a typed config edit, or refuses to
-  wake.py         "Hey Nimbus", matched through how Whisper actually hears it
-  listen.py       when has someone finished speaking
-  affect.py       hears HOW something was said (optional, off by default)
-  resilience.py   one instance, crash backoff, reminders that survive a reboot
-  tools/          pc · notes · web · autonomy · dev
-scripts/          gates, evals, probes, and verify_all.py
-config/           models.yaml · caps.yaml · personas.yaml
-```
+The full list, with the code and test behind each rule, is in [SECURITY.md](SECURITY.md).
 
 ## What does not work yet
 
-Stated plainly, because a README that only lists strengths is an advertisement.
+A README that only lists strengths is an advertisement.
 
+- **It obeys any voice it hears.** It does not recognise its owner yet.
 - **GATE-M1 latency has not passed, and the last run did not measure what it meant to.**
   50 exchanges were recorded (Aug 2026): p50 3.05 s against a 2.0 s gate, echo half
   PASS. But 0 of 50 transcripts matched the prompt — the microphone was hearing the
@@ -186,6 +180,65 @@ Stated plainly, because a README that only lists strengths is an advertisement.
 - **Vocal affect is unvalidated for sensitivity.** Plumbing tested; accuracy is not.
 - **Vitals and health** are designed (`P9`) and not built.
 
+<details>
+<summary><b>For developers</b>: how it stays free, other ways in, tests and layout</summary>
+
+### How it stays free
+
+- **Router first.** Every request is classified and sent to the cheapest model that can
+  do it. A reminder does not need a 70B; measured, an 8B returns a correct tool call in
+  148ms against the 70B's 476ms.
+- **A quota ledger.** SQLite, per provider, with a live 429 overriding any predicted cap.
+- **A local floor.** If every hosted tier is exhausted, a local model answers. Slower,
+  never nothing.
+- **Proprietary models are blocked by config.** NIM proxies `~anthropic/*`, `~openai/*`
+  and others that would burn real credits. `forbidden_prefixes` refuses them, and spec
+  search is forbidden from editing that list.
+
+### Other ways in
+
+```powershell
+uv pip install -e ".[livekit]"
+uv run nimbus_livekit.py download-files
+uv run nimbus_livekit.py console        # LiveKit turn-taking, same Nimbus brain
+uv run nimbus_livekit.py dev            # join a LiveKit room: phone / browser
+```
+
+External skills: copy `config/skills.example.yaml` to `config/skills.yaml` and list MCP
+servers. Their tools are confirm-class unless you mark them safe.
+
+### Verify it
+
+```powershell
+uv run scripts/verify_all.py          # 34 offline checks, a few minutes, no keys needed
+uv run scripts/verify_all.py --live   # plus real providers
+```
+
+The offline checks need no network, key or model, so a failure there is a real defect. Only they
+set the exit code.
+
+### Layout
+
+```
+nimbus/
+  agent.py        the loop: history, tool chaining, the gate, the safety hand-off
+  router.py       task-aware routing, failover, the quota ledger
+  memory.py       facts, preferences, and expiring personal states
+  traces.py       one row per turn — the instrument the rest depends on
+  teacher.py      reads traces, names failure clusters with evidence
+  gate.py         refuses to call noise an improvement
+  applier.py      writes a typed config edit, or refuses to
+  wake.py         "Hey Nimbus", matched through how Whisper actually hears it
+  listen.py       when has someone finished speaking
+  affect.py       hears HOW something was said (optional, off by default)
+  resilience.py   one instance, crash backoff, reminders that survive a reboot
+  tools/          pc · notes · web · autonomy · dev
+scripts/          gates, evals, probes, and verify_all.py
+config/           models.yaml · caps.yaml · personas.yaml
+```
+
+</details>
+
 ## Licence
 
-Apache 2.0. Permissive: use it, fork it, build a product on it. See `LICENSE`.
+Apache 2.0. Use it, fork it, build a product on it. See [LICENSE](LICENSE).
