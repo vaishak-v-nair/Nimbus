@@ -205,6 +205,7 @@ class Agent:
         self.system = system.replace(TOOL_MARKER + "\n", "").replace(TOOL_MARKER, "")
         self.system_conversation = system.split(TOOL_MARKER)[0].rstrip() + (
             "\n\nThis is a conversation. Reply in your own words, in plain speech. "
+            "Open with a short sentence that already answers; add to it only if it helps. "
             "Never output JSON, function names, or anything resembling a tool call."
         )
         self.max_steps = max_steps
@@ -236,6 +237,8 @@ class Agent:
             except Exception as e:  # noqa: BLE001 - telemetry must never block a turn
                 log.warning("trace store unavailable: %s", e)
         self._gate: dict[str, Any] = {}
+        # Given the first sentence of a spoken reply while the rest is being written.
+        self.on_opening = None
         self._direction = ""      # delivery instruction from vocal affect, per turn
         self._checks_this_turn: list[Done] = []
 
@@ -436,7 +439,7 @@ class Agent:
         # NO trailing \b. Stems must match inflections - with it, "rain" failed to match
         # "raining" and "happen" failed "happening", so "is it raining out" got no tools
         # at all. Every stem in this list was silently broken by one character.
-        r"coming up|my (notes|reminders|jobs|schedule)|working on|"
+        r"coming up|my (notes|reminders|jobs|schedule)|working on|did i (write|save|note)|"
         # Hands (computer use). The verbs people use for a screen: they click, tap,
         # press, tick, fill, type, and they ask WHERE things are.
         r"click|tap|press|hit (the|that)|tick|untick|select|fill|type |enter .{0,12}in|"
@@ -475,17 +478,24 @@ class Agent:
         self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
         if self._gate["regex"]:
             # Obvious action: no classifier, no speculation, straight to the loop.
-            return registry.openai_schemas(self._packs_for(text)), None
+            return self._schemas_for(text), None
 
         import contextvars
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor
+        from concurrent.futures import wait as futures_wait
+
+        def opening(said: str) -> None:
+            if self.on_opening and not self._IS_ACTION.fullmatch(said):
+                self.on_opening(said)
 
         def answer():
             # answer() streams, and streaming is load-bearing: a non-streamed call is
             # one opaque blocking wait the deadline cannot see inside. The first
             # version used chat_with_tools here and a "fast" chat turn ran 16.7s on
             # a first-call thinking spike - inside the budget, invisible to it.
-            return self.router.answer(self._messages([], tools=False), task=task)
+            msgs = self._messages([], tools=False)
+            msgs[0] = {**msgs[0], "content": msgs[0]["content"] + self._OR_ACTION}
+            return self.router.answer(msgs, task=task, on_opening=opening)
 
         # Each worker gets its own COPY of the context so the turn budget follows the
         # work across threads. One shared Context cannot be entered twice concurrently,
@@ -503,24 +513,39 @@ class Agent:
             f_ans = pool.submit(contextvars.copy_context().run, answer)
             f_gate = pool.submit(contextvars.copy_context().run,
                                  self._classify_wants_action, text)
+            # The VERDICT gets a deadline of its own, on top of the per-call bounds
+            # inside: a judge that has said nothing in this long is in a degraded state.
+            dl = current_deadline()
+            limit = min(2.5, dl.remaining_s(reserve=True)) if dl else 6.0
+            done, _ = futures_wait({f_ans, f_gate}, timeout=limit,
+                                   return_when=FIRST_COMPLETED)
+            reply = None
+            if f_ans in done and f_ans.exception() is None:
+                reply = f_ans.result().text
+                limit = 0.3             # an answer in hand does not wait long for a verdict
             try:
-                # The VERDICT gets a deadline of its own, on top of the per-call
-                # bounds inside: a judge that has said nothing in this long is in a
-                # degraded state, and the established rule for a degraded gate is to
-                # fail OPEN - attach the tools, spend tokens, keep the capability.
-                dl = current_deadline()
-                wants_action = f_gate.result(
-                    timeout=min(2.5, dl.remaining_s(reserve=True)) if dl else 6.0)
+                wants_action = f_gate.result(timeout=max(0.0, limit if done else 0.0))
+                if self._gate["failed"] and reply:
+                    wants_action = False        # no judge at all; the answer decides, below
             except FutTimeout:
-                log.warning("gate judge produced no verdict in time - failing open")
-                self._gate["failed"] = True
-                wants_action = True
+                if reply:
+                    wants_action = False        # likewise
+                else:
+                    # Neither spoke. Fail OPEN: attach the tools, keep the capability.
+                    log.warning("gate judge produced no verdict in time - failing open")
+                    self._gate["failed"] = True
+                    wants_action = True
+            if reply and self._IS_ACTION.fullmatch(reply):
+                self._gate["model"] = wants_action = True
             if wants_action:
                 # The judge overrules the speculation; nobody ever hears it.
                 f_ans.cancel()
-                return registry.openai_schemas(self._packs_for(text)), None
+                return self._schemas_for(text), None
             try:
                 ans = f_ans.result(timeout=self.turn_budget_s)
+                if self._IS_ACTION.fullmatch(ans.text):
+                    self._gate["model"] = True
+                    return self._schemas_for(text), None
                 self._spec_choice, self._spec_first_ms = ans.choice, ans.first_token_ms
                 return [], ans.text
             except (NoProviderAvailable, FutTimeout):
@@ -550,7 +575,7 @@ class Agent:
         self._gate = {"regex": False, "model": None, "failed": False}
         self._gate["regex"] = bool(self._WANTS_TOOL.search(text or ""))
         if self._gate["regex"] or self._classify_wants_action(text):
-            return registry.openai_schemas(self._packs_for(text))
+            return self._schemas_for(text)
         return []
 
     # Sending all 20 schemas costs 1,699 tokens on EVERY action turn - the single
@@ -562,37 +587,57 @@ class Agent:
         ("pc_control", r"open|launch|close|fire up|run|play|put on|pause|stop|skip|next|"
                        r"previous|track|mute|volume|loud|quiet|crank|turn (it|the)|"
                        r"screenshot|capture|screen|file|folder|resume|find|locate|dig up|"
-                       r"hunt|where (is|did)|time|clock|date|what day|today|tonight"),
+                       r"hunt|where (is|did)|time|clock|date|what day|today|tonight|"
+                       r"music|song|audio|sound|silence"),
         ("notes", r"remind|reminder|nudge|ping|wake me|note|jot|scribble|write|"
                   r"don'?t (let me )?forget|remember|coming up|my (notes|reminders)|"
                   r"schedule|later|tomorrow|tonight|at \d|in \d"),
+        ("media", r"video|clip|footage|trim|crop|resize|thumbnail|frame|subtitle|caption|"
+                  r"cut |join|merge|splice|mp4|audio"),
+        ("dev", r"code|file|folder|script|command|terminal|repo|function|bug|test|project"),
         ("web", r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|"
                 r"forecast|news|headline|happen|price|stock|bitcoin|search|google|"
                 r"look up|who (is|was)|what is|tell me about"),
         ("hands", r"click|tap|press|tick|select|fill|type |point|show me|where|"
                   r"minimi[sz]|maximi[sz]|switch to|screen|window|page|button|tab"),
         ("autonomy", r"later|check .*(at|in) |tell me when|watch|keep an eye|"
-                     r"what are you (working|doing)|my jobs|cancel"),
+                     r"what are you (working|doing)|my jobs|cancel|when |remind"),
     ]
 
     def _packs_for(self, text: str) -> list[str] | None:
-        """Narrowing is OFF by default, and the measurement says why.
+        """The packs this request could plausibly need. None means every pack.
 
-        Sending one pack instead of twenty saves 1,159 tokens per action turn
-        (1,699 -> ~500). It also cost 7.5 points of action recall on the corpus
-        (47.5% -> 40.0%), because when the pack guess is wrong the right tool is not
-        merely deprioritised, it is ABSENT.
-
-        Recall is the weaker number right now, so capability wins. Turn it on with
-        NIMBUS_NARROW_PACKS=1 once recall is comfortably high and tokens are the
-        binding constraint - that is a real future trade, just not today's.
+        All the tools together are ~4,300 tokens, and Groq's free allowance is 8,000 a
+        MINUTE: the second command in a minute was refused and fell to a provider ten
+        times slower (weather took 8.8s, 2026-12-24). This was tried before and left off,
+        because a wrong guess made the right tool ABSENT and cost 7.5 points of recall.
+        Now a guess is only a first try: `turn` offers everything if the narrow set did
+        not have what was needed. A miss costs a second, never the capability.
+        NIMBUS_NARROW_PACKS=0 turns it off.
         """
         import os
 
-        if os.environ.get("NIMBUS_NARROW_PACKS") != "1":
+        if os.environ.get("NIMBUS_NARROW_PACKS") == "0":
             return None
         hits = [p for p, pat in self._PACK_HINTS if re.search(pat, text or "", re.I)]
         return hits or None      # None == every pack
+
+    def _schemas_for(self, text: str) -> list[dict]:
+        packs = self._packs_for(text)
+        schemas = registry.openai_schemas(packs)
+        if packs and "pc_control" not in packs:
+            # The honest way out must always be on the table: it is also how the model
+            # says the tool it wanted was not offered.
+            schemas += [s for s in registry.openai_schemas(["pc_control"])
+                        if s["function"]["name"] == "cannot_do"]
+        return schemas
+
+    # Added to the conversational request. If the judge is slow, the model already
+    # answering can settle it, in one word that is never spoken.
+    _OR_ACTION = ("\n\nException: if they are asking you to DO something, on their computer or "
+                  "elsewhere, or for something that changes (weather, time, news, prices, their "
+                  "own notes or reminders), reply with only the word ACTION.")
+    _IS_ACTION = re.compile(r"\W*action\W*", re.I)
 
     _CLASSIFIER_SYSTEM = (
         "Decide if the user wants the assistant to DO something or to look up "
@@ -932,6 +977,7 @@ class Agent:
         else:
             said = ""
 
+        every = registry.openai_schemas(None) if tools else []
         for _ in range(0 if answered_early else self.max_steps):
             # Stop while there is still time to SPEAK. A budget spent entirely on
             # deciding turns a slow turn into a silent one, which is strictly worse -
@@ -963,6 +1009,14 @@ class Agent:
                         "I'm having trouble reaching my brain right now. "
                         "Try me again in a moment.")
                 break
+
+            if not steps and len(tools) < len(every) and (
+                    calls[0].function.name == "cannot_do" if calls
+                    else not self._calls_in_text(said)):
+                # The narrow set did not have it. Offer everything before giving up.
+                log.info("widening from %d tools to %d", len(tools), len(every))
+                tools = every
+                continue
 
             if not calls:
                 # Before believing it wants to speak, check whether it wrote tool calls

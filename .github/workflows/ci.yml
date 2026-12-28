@@ -20,6 +20,13 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with: { version: "0.12.13", enable-cache: true }
       - run: uv sync --frozen --no-dev
+      # Pillow's has no fix yet. setuptools' three concern building packages, which Nimbus
+      # never does, and webrtcvad needs the old setuptools.
+      - name: known vulnerabilities in what we install
+        run: >-
+          uv audit --frozen --no-dev
+          --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
+          --ignore GHSA-h35f-9h28-mq5c --ignore PYSEC-2026-3447 --ignore GHSA-xmj3-9gf7-h52w
       - run: uv run --no-sync scripts/verify_all.py
 
   # What a stranger gets: the real installer, the real voice and hearing, a pretend

@@ -21,6 +21,8 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import re
+import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -107,6 +109,7 @@ class Router:
         self.models = yaml.safe_load((models_path or ROOT / "config/models.yaml").read_text())
         self.ledger = ledger or Ledger()
         self._clients: dict[str, Any] = {}
+        self._touched = float("-inf")
         self.tokens_saved = 0     # cumulative, for the "$0 spent" counter in the M6 HUD
 
     # ---------- provider plumbing ----------
@@ -260,15 +263,42 @@ class Router:
         handshake, which measured ~1.7s on the first call - the entire latency
         budget spent on connection setup."""
         if provider not in self._clients:
-            from openai import OpenAI
+            from openai import DefaultHttpxClient, OpenAI
 
             base = self.caps["providers"][provider]["base_url"]
             key = self.key_for(provider)
             self._clients[provider] = OpenAI(
                 base_url=base, api_key=key or "none",
                 timeout=self.timeout_for(provider), max_retries=0,
+                # The default forgets an idle connection after 5 seconds, so nearly
+                # every spoken turn paid for a new handshake.
+                http_client=DefaultHttpxClient(limits=httpx.Limits(
+                    max_connections=100, max_keepalive_connections=20,
+                    keepalive_expiry=120.0)),
             )
         return self._clients[provider]
+
+    def touch(self) -> None:
+        """Open the connection the next answer will probably use. Returns at once.
+
+        Called when someone starts to speak. Lists models: no tokens, and nothing about
+        the person in it. Failure means nothing; the real call will find out.
+        """
+        now = time.monotonic()
+        if now - self._touched < 60:
+            return
+        self._touched = now
+
+        def run() -> None:
+            for provider in {next((c["provider"] for c in self.candidates(t)
+                                   if self.available(c["provider"])), None)
+                             for t in (Task.CHAT, Task.COMMAND)} - {None}:
+                try:
+                    self._client(provider).with_options(timeout=3.0).models.list()
+                except Exception as e:  # noqa: BLE001
+                    log.debug("could not open %s early: %s", provider, type(e).__name__)
+
+        threading.Thread(target=run, daemon=True, name="touch").start()
 
     def _timed_client(self, provider: str):
         """The shared client, narrowed to whatever the turn has left.
@@ -428,7 +458,7 @@ class Router:
                            max_tokens=max_tokens, stream=stream)
 
     def answer(self, messages: list[dict], *, task: Task, max_tokens: int = 200,
-               stream: bool = True) -> Answer:
+               stream: bool = True, on_opening=None) -> Answer:
         """ask() for a full message list - and STREAMED, which is the safety property.
 
         A non-streamed call is a deadline blind spot: one blocking SDK call with no
@@ -436,6 +466,8 @@ class Router:
         which a chunked response resets indefinitely. Measured tonight: a 16.7-second
         "fast" call under a 12-second budget, invisible until it returned. Streaming
         turns that one opaque wait into a chunk loop the deadline can actually cut.
+
+        `on_opening` gets the first full sentence as soon as it has been written.
         """
         attempts: list[str] = []
         last_error: Exception | None = None
@@ -454,7 +486,7 @@ class Router:
             choice = Choice(provider, model, task,
                             self.caps["providers"][provider]["base_url"], f"task={task.value}")
             try:
-                return self._call(choice, messages, max_tokens, stream, attempts)
+                return self._call(choice, messages, max_tokens, stream, attempts, on_opening)
             except Exception as e:  # noqa: BLE001 - any provider failure means try the next one
                 last_error = e
                 status = getattr(getattr(e, "response", None), "status_code", None)
@@ -627,7 +659,8 @@ class Router:
         ) from last_error
 
     def _call(self, choice: Choice, messages: list[dict],
-              max_tokens: int, stream: bool, attempts: list[str]) -> Answer:
+              max_tokens: int, stream: bool, attempts: list[str],
+              on_opening=None) -> Answer:
         # Compress before sending. A no-op on short utterances by design - the saving
         # on 6 tokens is a rounding error and the risk of changing what the user meant
         # is not. It earns its place on the summarize class, where pasted text arrives.
@@ -660,6 +693,9 @@ class Router:
                     if delta and not first_ms:
                         first_ms = (time.perf_counter() - t0) * 1000
                     parts.append(delta)
+                    if on_opening and (m := _OPENING.match("".join(parts))):
+                        on_opening(m[1])
+                        on_opening = None
                     over = (dl.expired() if dl
                             else (time.perf_counter() - t0) > want)
                     if over and parts:
@@ -676,6 +712,8 @@ class Router:
                     except Exception:  # noqa: BLE001
                         pass
             reply = "".join(parts).strip()
+            if on_opening and reply and not cut:
+                on_opening(reply)
             if cut:
                 reply = clip_to_sentence(reply)
                 log.info("deadline: answered from %d chars after %.1fs on %s/%s",
@@ -696,6 +734,10 @@ class Router:
         if not cut:
             attempts.append(f"{choice.provider}/{choice.model}: ok")
         return Answer(reply, choice, first_ms, total_ms, attempts, cut_short=cut)
+
+
+# A finished first sentence: the mark must be followed by a space, or 3.14 ends one.
+_OPENING = re.compile(r"\s*(\S.{2,}?[.!?])\s", re.S)
 
 
 def _retry_after(exc: Exception) -> float | None:

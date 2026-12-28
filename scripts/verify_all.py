@@ -89,6 +89,8 @@ OFFLINE = [
           "video tools reachable by voice, and unable to destroy anything"),
     Check("HUD server", ["scripts/test_hud_server.py"],
           "live state served to the window, NOT to the network or a website"),
+    Check("working ahead", ["scripts/test_ahead.py"],
+          "replies start sooner; a wrong guess never loses a word or a tool"),
     Check("first run", ["scripts/test_setup.py"],
           "every import is declared; setup guards keys and the microphone; stop is clean"),
     # The difference between calling a tool and doing a task: going and looking.

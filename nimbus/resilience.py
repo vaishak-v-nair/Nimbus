@@ -42,6 +42,21 @@ log = logging.getLogger("nimbus.resilience")
 
 # Exit code of a Nimbus that found another one already running. The supervisor must not
 # treat it as a crash: it would retry every five minutes for as long as the other lives.
+def ahead_of_background_work() -> None:
+    """Let Nimbus go first when the processor is full.
+
+    It is idle nearly always and then needs one second, now. With a video rendering, the
+    voice took over twice as long as with this (2026-12-24). Above normal, not high: that
+    was no faster. Programs it starts do not inherit it.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        k = ctypes.windll.kernel32
+        k.GetCurrentProcess.restype = ctypes.c_void_p
+        k.SetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess()), 0x8000)
+
+
 ALREADY_RUNNING = 3
 
 

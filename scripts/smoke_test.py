@@ -639,6 +639,10 @@ _CLAUSE = re.compile(r",|;|:| and | but | so | though | because | while | which 
 FIRST_CLAUSE_MIN = 24
 FIRST_CLAUSE_MAX = 60
 FIRST_CLAUSE_REMAINDER_MIN = 16
+# A comma is a real pause, so a shorter piece can end there without sounding chopped.
+# Every character spared is about 25ms less silence before the voice starts.
+FIRST_COMMA_MIN = 10
+FIRST_COMMA_MAX = 34
 
 
 def _split_first_clause(sentences: list[str]) -> list[str]:
@@ -650,14 +654,17 @@ def _split_first_clause(sentences: list[str]) -> list[str]:
     if not sentences:
         return sentences
     head = sentences[0]
-    if len(head) <= FIRST_CLAUSE_MAX:
+    if len(head) <= FIRST_COMMA_MAX:
         return sentences
     best = None
     for m in _CLAUSE.finditer(head):
         # Cut AFTER a comma, BEFORE a conjunction: "well, and I hope" reads wrong
         # spoken as two units; "well," then "and I hope" reads right.
-        cut = m.end() if m.group().strip() in (",", ";", ":") else m.start()
-        if cut < FIRST_CLAUSE_MIN:
+        mark = m.group().strip() in (",", ";", ":")
+        cut = m.end() if mark else m.start()
+        if cut < (FIRST_COMMA_MIN if mark else FIRST_CLAUSE_MIN):
+            continue
+        if not mark and len(head) <= FIRST_CLAUSE_MAX:
             continue
         if len(head) - cut < FIRST_CLAUSE_REMAINDER_MIN:
             break

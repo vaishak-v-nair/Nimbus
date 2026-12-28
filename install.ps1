@@ -18,6 +18,9 @@ param(
     [switch]$DeleteMyData     # with -Uninstall: also notes, memory, history and keys
 )
 $ErrorActionPreference = 'Stop'
+# Started from PowerShell 7, 5.1 inherits its module folders and then cannot find even
+# Get-FileHash. Only the modules that came with this PowerShell are needed here.
+$env:PSModulePath = Join-Path $PSHOME 'Modules'
 $ProgressPreference = 'SilentlyContinue'      # the 5.1 progress bar makes downloads crawl
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
 

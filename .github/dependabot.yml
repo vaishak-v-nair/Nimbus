@@ -2,4 +2,8 @@ version: 2
 updates:
   - { package-ecosystem: uv, directory: /, schedule: { interval: monthly }, groups: { python: { patterns: ["*"] } } }
   - { package-ecosystem: github-actions, directory: /, schedule: { interval: monthly }, groups: { actions: { patterns: ["*"] } } }
-  - { package-ecosystem: npm, directory: /hud, schedule: { interval: monthly } }
+  - package-ecosystem: npm
+    directory: /hud
+    schedule: { interval: monthly }
+    # The window is a Tauri 1 app: version 2 of the tool cannot build it.
+    ignore: [{ dependency-name: "@tauri-apps/*", update-types: ["version-update:semver-major"] }]
