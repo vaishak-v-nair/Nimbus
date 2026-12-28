@@ -38,7 +38,17 @@ RISKY = re.compile(
     r"\b(send|delete|remove|erase|discard|trash|empty|pay|buy|purchase|order|checkout|"
     r"check out|submit|post|publish|tweet|share|transfer|withdraw|uninstall|format|"
     r"sign out|log ?out|reply all|forward|accept|approve|install|run|execute|"
-    r"overwrite|replace all|reset|wipe|close account|unsubscribe)\b", re.I)
+    r"overwrite|replace all|reset|wipe|close account|unsubscribe|allow|grant|authori[sz]e|"
+    r"donate|subscribe|move to (trash|bin)|don'?t save|discard changes)\b", re.I)
+
+
+# "Yes" is only as safe as the question above it.
+_VAGUE = re.compile(r"^(yes|ok|okay|continue|proceed|confirm|next|got it|sure)$", re.I)
+
+
+def risky_here(name: str, title: str) -> str | None:
+    """risky(), but an OK button in a "Delete these files?" window counts as Delete."""
+    return risky(name) or (risky(title) if _VAGUE.match((name or "").strip(" .!&")) else None)
 
 
 def risky(*texts: str) -> str | None:
@@ -48,6 +58,44 @@ def risky(*texts: str) -> str | None:
         if m:
             return m.group(0).lower()
     return None
+
+
+class OffLimits(PermissionError):
+    """Nimbus will not type here, whoever asked."""
+
+
+_TERMINAL = re.compile(r"\b(terminal|command prompt|powershell|console|command line)\b", re.I)
+_SHELL_WINDOWS = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty", "PuTTY"}
+
+
+def front_window() -> tuple[int, str, str]:
+    """(handle, title, class) of the window in front."""
+    if sys.platform != "win32":  # pragma: no cover
+        return 0, "", ""
+    u = ctypes.windll.user32
+    h = u.GetForegroundWindow()
+    title, cls = ctypes.create_unicode_buffer(300), ctypes.create_unicode_buffer(100)
+    u.GetWindowTextW(h, title, 300)
+    u.GetClassNameW(h, cls, 100)
+    return h, title.value, cls.value
+
+
+def in_terminal(name: str = "") -> bool:
+    """Text put into one of these is a command, not text. Includes the Run box."""
+    _, title, cls = front_window()
+    return (cls in _SHELL_WINDOWS or (cls == "#32770" and title.strip().lower() == "run")
+            or bool(_TERMINAL.search(name)))
+
+
+def may_type(el: Element) -> None:
+    try:
+        secret = el.ref.IsPassword is True or el.ref.IsPassword == 1
+    except Exception:  # noqa: BLE001 - many controls do not say
+        secret = False
+    if secret:
+        raise OffLimits("That box is for a password, so I've left it for you to type.")
+    if in_terminal(el.name):
+        raise OffLimits("That is a terminal, where typing runs commands. I won't type there.")
 
 
 class TakenOver(RuntimeError):
@@ -163,6 +211,7 @@ def click(el: Element, watch: Watch, label: str | None = None) -> str:
 
 def type_text(el: Element, text: str, watch: Watch) -> str:
     """Put text into a field. Never presses Enter - submitting is a separate decision."""
+    may_type(el)
     short = text[:24] + ("\u2026" if len(text) > 24 else "")
     show(el, f"Typing \u201c{short}\u201d")
     watch.check()
@@ -175,7 +224,8 @@ def type_text(el: Element, text: str, watch: Watch) -> str:
         except Exception:  # noqa: BLE001
             pass
     # Keystroke fallback. Braces are SendKeys syntax; escape them so text stays text.
-    safe = re.sub(r"([{}])", r"{\1}", text)
+    # A line break typed as a key IS Enter, which sends the message.
+    safe = re.sub(r"([{}])", r"{\1}", re.sub(r"\s*[\r\n]+\s*", " ", text))
     el.ref.SetFocus()
     el.ref.SendKeys(safe, interval=0.004, waitTime=0)
     watch.ours()

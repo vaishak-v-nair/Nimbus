@@ -25,6 +25,10 @@ SAMPLE: dict[str, dict] = {
     "edit_file": {"path": "notes.txt", "old": "a", "new": "b"},
     "write_file": {"path": "notes.txt", "content": "hello"},
     "run_command": {"command": "git status"},
+    "delete_file": {"name": "report.pdf", "folder": "temp"},
+    "close_window": {"window": "Spotify", "hwnd": 1},
+    "click_on_confirmed": {"button": "Send", "window": "Mail"},
+    "loosen_control": {"mode": "normal"},
 }
 
 results: list[bool] = []
@@ -36,7 +40,15 @@ def check(ok: bool, msg: str) -> None:
 
 
 def main() -> int:
-    ex = Executor()
+    # Without the look-up step: this is about the words, not about finding a real window.
+    from dataclasses import replace
+
+    from nimbus.tools import ToolRegistry
+
+    reg = ToolRegistry()
+    for t in registry.all():
+        reg.register(replace(t, prepare=None))
+    ex = Executor(reg)
     confirm_tools = [t for t in registry.all() if t.risk is Risk.CONFIRM]
     print(f"{len(confirm_tools)} CONFIRM tools in the registry\n")
 

@@ -307,6 +307,11 @@ def main() -> int:
         console.print(f"[yellow]{e}[/yellow]")
         return ALREADY_RUNNING
 
+    from nimbus.private import protect
+    if left := protect():
+        console.print(f"[yellow]Other accounts on this PC may be able to read: "
+                      f"{', '.join(left)}[/yellow]")
+
     from nimbus.resilience import ahead_of_background_work
     ahead_of_background_work()
 

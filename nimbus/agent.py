@@ -42,7 +42,7 @@ log = logging.getLogger("nimbus.agent")
 
 # Tool results that are Class L (design doc, component 6): note bodies, reminders, file
 # paths. These never re-enter a hosted prompt; the agent stops and answers locally.
-LOCAL_ONLY = {"search_notes", "search_brain", "list_reminders", "find_file"}
+LOCAL_ONLY = {"search_notes", "search_brain", "list_reminders", "find_file", "list_windows"}
 
 # Explicit separator between the conversational half of the prompt and the tool half.
 # The first version split on the literal string "You have tools"; rewording TOOLS_BLOCK
@@ -370,10 +370,14 @@ class Agent:
         started = time.perf_counter()
         try:
             out = self.executor.execute(rule.tool, dict(rule.args))
-        except Exception as e:  # noqa: BLE001 - includes ConfirmationRequired
+        except ConfirmationRequired as c:
+            return TurnResult(c.prompt, awaiting_confirmation=True)
+        except Exception as e:  # noqa: BLE001
             log.warning("fast path %s failed (%s) - falling through to the model",
                         rule.tool, type(e).__name__)
             return None
+        if getattr(out, "blocked", False):
+            return TurnResult(out.error)
         if not out.ok:
             return None
 
@@ -398,7 +402,34 @@ class Agent:
                  (time.perf_counter() - started) * 1000)
         return TurnResult(said, [step])
 
+    def _control(self, text: str) -> TurnResult | None:
+        """How much it may touch, by voice. Before everything, and never up to a model."""
+        from .tools import guard, hands
+
+        begin = getattr(self.executor, "begin_turn", None)
+        if begin:
+            begin(text)
+        want, now = guard.asked_for(text), guard.mode()
+        if want is None:
+            return None
+        if want in ("?", now):
+            return TurnResult({"look": "Look only. I won't touch anything.",
+                               "ask": "I ask before every action.",
+                               "normal": "I can use your computer, and I ask before "
+                                         "anything risky."}[now])
+        if guard.looser(want, now):
+            try:
+                self.executor.execute("loosen_control", {"mode": want})
+            except ConfirmationRequired as c:
+                return TurnResult(c.prompt, awaiting_confirmation=True)
+        guard.set_mode(want)
+        if want == "look" and hands.task_running():
+            self.executor.execute("stop_task", {})
+        return TurnResult(guard.SAY[want])
+
     def _deterministic_answer(self, text: str) -> str | None:
+        if re.fullmatch(r"\W*confirm\W*", text or "", re.I):
+            return "Nothing is waiting for your OK."
         if self._WHO_ARE_YOU.search(text):
             return "Nimbus."
         if self._WHO_AM_I.search(text):
@@ -423,7 +454,10 @@ class Agent:
         r"(it|the)|crank|screenshot|capture|picture of (my|the) screen|"
         r"remind|reminder|remember|nudge|ping|wake me|note|jot|scribble|write .{0,12}down|"
         r"don'?t (let me )?forget|set (something|a|an)|"
-        r"delete|remove|search|look up|google|find|locate|dig up|hunt|where (is|did)|"
+        r"delete|remove|(move|copy|rename) (my|the|this|that|it|all|a|an)\b|folder|undo\b|redo\b|"
+        r"paste\b|scroll|refresh (the|this)|zoom (in|out)|"
+        r"lock (my|the)|settings|bluetooth|wi-?fi|put (it|that) back|(what|which) .{0,20}open|"
+        r"search|look up|google|find|locate|dig up|hunt|where (is|did)|"
         r"check|watch for|tell me when|later|"
         # Things it cannot do yet. They still need the tools, because the honest answer
         # (cannot_do) IS a tool: without it the chat model asked for Priya's address, as
@@ -588,7 +622,8 @@ class Agent:
                        r"previous|track|mute|volume|loud|quiet|crank|turn (it|the)|"
                        r"screenshot|capture|screen|file|folder|resume|find|locate|dig up|"
                        r"hunt|where (is|did)|time|clock|date|what day|today|tonight|"
-                       r"music|song|audio|sound|silence"),
+                       r"music|song|audio|sound|silence|lock|settings|wi-?fi|bluetooth|"
+                       r"display|battery|printer"),
         ("notes", r"remind|reminder|nudge|ping|wake me|note|jot|scribble|write|"
                   r"don'?t (let me )?forget|remember|coming up|my (notes|reminders)|"
                   r"schedule|later|tomorrow|tonight|at \d|in \d"),
@@ -598,7 +633,10 @@ class Agent:
         ("web", r"weather|temperat|rain|snow|sunny|cold|hot|jacket|umbrella|outside|"
                 r"forecast|news|headline|happen|price|stock|bitcoin|search|google|"
                 r"look up|who (is|was)|what is|tell me about"),
-        ("hands", r"click|tap|press|tick|select|fill|type |point|show me|where|"
+        ("files", r"file|folder|document|delete|move|copy|rename|undo|put (it|that) back|"
+                  r"recycle|download"),
+        ("hands", r"close|scroll|refresh|zoom|paste|copy|undo|redo|save|go back|"
+                  r"(what|which).*open|click|tap|press|tick|select|fill|type |point|show me|where|"
                   r"minimi[sz]|maximi[sz]|switch to|screen|window|page|button|tab"),
         ("autonomy", r"later|check .*(at|in) |tell me when|watch|keep an eye|"
                      r"what are you (working|doing)|my jobs|cancel|when |remind"),
@@ -917,6 +955,12 @@ class Agent:
         self._gate = {}
         self._direction = direction
         self._checks_this_turn = []
+        control = self._control(text)
+        if control is not None:
+            self.history += [{"role": "user", "content": text},
+                             {"role": "assistant", "content": control.text}]
+            self._record(text, outcome="deterministic", started=started)
+            return control
         # A pending confirmation owns the next utterance completely. It must never be
         # routed to a model and answered conversationally - that is how "confirm"
         # becomes a chat message and a delete quietly never happens (or worse, does).
@@ -1057,6 +1101,9 @@ class Agent:
                                   awaiting_confirmation=True)
 
             steps.append(Step(name, args, out.ok, out.result, out.error))
+            if getattr(out, "blocked", False):
+                said = out.error or "I'm not allowed to do that."
+                break
 
             # VERIFY, by going and looking. Not by asking the model, which has no access
             # to the filesystem, is reading its own previous message, and is agreeable

@@ -18,11 +18,13 @@ Three protections, in order of how often they save you:
 from __future__ import annotations
 
 import json
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import guard
 from .base import Risk, ToolRegistry, registry as default_registry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,6 +33,8 @@ AUDIT_LOG = ROOT / "data" / "audit.jsonl"
 # Exact-match only. A confirm phrase that STT can mangle into a near-miss is not a
 # gate, so this is short, phonetically distinct, and never a word used in passing.
 CONFIRM_PHRASE = "confirm"
+# After this a question has lapsed. A "confirm" from a film an hour later is not an answer.
+CONFIRM_WITHIN_S = 60.0
 
 
 class ConfirmationRequired(Exception):
@@ -91,10 +95,18 @@ class Executor:
         self.audit_path = audit_path
         self.audit_path.parent.mkdir(parents=True, exist_ok=True)
         self._pending: tuple[str, dict] | None = None
+        self._asked_at = 0.0
+        # Per thread: background work must never see, or change, what this turn has read.
+        self._turn = threading.local()
+
+    def begin_turn(self, said: str) -> None:
+        """The person spoke. What follows on this thread is on their behalf."""
+        self._turn.said, self._turn.read_untrusted = said, False
 
     # ---------- audit ----------
 
     def _audit(self, **row: Any) -> None:
+        row = {k: guard.tidy(v) for k, v in row.items()}
         row["ts"] = time.time()
         with self.audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, default=str) + "\n")
@@ -117,6 +129,31 @@ class Executor:
             self._audit(tool=name, args=args, risk=tool.risk, outcome="denied")
             return Outcome(ok=False, blocked=True, error=f"{name} is not permitted")
 
+        control = guard.mode()
+        if control == "look" and guard.acts(name):
+            self._audit(tool=name, args=args, risk=tool.risk, outcome="hands_off")
+            return Outcome(ok=False, blocked=True, error=(
+                "You told me to look but not touch. Say 'you can use my computer again' "
+                "to change that."))
+
+        if tool.prepare and not confirmed:
+            try:
+                args = {**args, **tool.prepare(args)}
+            except Exception as e:  # noqa: BLE001
+                self._audit(tool=name, args=args, risk=tool.risk, outcome="error",
+                            error=f"{type(e).__name__}: {e}")
+                return Outcome(ok=False, error=str(e), blocked=isinstance(e, PermissionError))
+
+        if not confirmed and tool.risk is not Risk.CONFIRM:
+            why = self._why_ask(name, args, control)
+            if why:
+                self._audit(tool=name, args=args, risk=tool.risk, outcome="awaiting_confirmation",
+                            why=why)
+                shown = ", ".join(str(v) for k, v in args.items()
+                                  if v not in ("", None) and k not in ("path", "hwnd"))
+                what = f"{name.replace('_', ' ')}{': ' + guard.tidy(shown) if shown else ''}"
+                raise self._ask(name, args, f"{why} {what}. Say confirm.")
+
         # Confirmation gate. Note this fires BEFORE dry-run: a destructive tool in
         # dry-run still rehearses the confirmation, so the UX is tested too.
         if tool.risk is Risk.CONFIRM and not confirmed:
@@ -129,8 +166,7 @@ class Executor:
             prompt = tool.confirm_template.format(name=name.replace("_", " "),
                                                   args=_Args(args))
             self._audit(tool=name, args=args, risk=tool.risk, outcome="awaiting_confirmation")
-            self._pending = (name, args)
-            raise ConfirmationRequired(name, args, prompt)
+            raise self._ask(name, args, prompt)
 
         if tool.pack in self.dry_run_packs:
             self._audit(tool=name, args=args, risk=tool.risk, outcome="dry_run",
@@ -140,9 +176,16 @@ class Executor:
 
         try:
             result = self.reg.call(name, args)
+            if guard.untrusted(name, tool.pack):
+                self._turn.read_untrusted = True
             self._audit(tool=name, args=args, risk=tool.risk, outcome="ok",
                         confirmed=confirmed)
             return Outcome(ok=True, result=result)
+        except PermissionError as e:
+            # A refusal, not a fault: the person hears the reason, and no model gets to
+            # look for a way round it.
+            self._audit(tool=name, args=args, risk=tool.risk, outcome="denied", error=str(e))
+            return Outcome(ok=False, blocked=True, error=str(e))
         except Exception as e:  # noqa: BLE001 - a failing tool must never kill the loop
             self._audit(tool=name, args=args, risk=tool.risk, outcome="error",
                         error=f"{type(e).__name__}: {e}")
@@ -150,13 +193,27 @@ class Executor:
 
     # ---------- spoken confirmation ----------
 
+    def _ask(self, name: str, args: dict, prompt: str) -> ConfirmationRequired:
+        self._pending, self._asked_at = (name, args), time.monotonic()
+        return ConfirmationRequired(name, args, prompt)
+
+    def _why_ask(self, name: str, args: dict, control: str) -> str | None:
+        """The reason an ordinary action needs a yes this time, or None."""
+        said = getattr(self._turn, "said", None)
+        if said is None or not guard.acts(name) or name in guard.QUIET:
+            return None         # nobody is mid-sentence: a job already agreed to
+        if getattr(self._turn, "read_untrusted", False) and not guard.in_their_words(
+                {k: v for k, v in args.items() if k not in ("path", "folder")}, said):
+            return "You didn't say this yourself, it came from what I read:"
+        return "You asked me to check first:" if control == "ask" else None
+
     def resolve_confirmation(self, spoken: str) -> Outcome:
         """Called with whatever the user said after a confirmation prompt.
 
         Exact match on the confirm phrase. Anything else - silence, "ok", a
         near-miss from STT - cancels. Refusing an ambiguous yes is the entire point.
         """
-        if self._pending is None:
+        if not self.awaiting_confirmation:
             return Outcome(ok=False, error="nothing awaiting confirmation")
         name, args = self._pending
         self._pending = None
@@ -178,4 +235,8 @@ class Executor:
 
     @property
     def awaiting_confirmation(self) -> bool:
+        if self._pending is not None and time.monotonic() - self._asked_at > CONFIRM_WITHIN_S:
+            name, args = self._pending
+            self._pending = None
+            self._audit(tool=name, args=args, outcome="confirmation_expired")
         return self._pending is not None

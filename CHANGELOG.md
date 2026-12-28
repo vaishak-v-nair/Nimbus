@@ -9,6 +9,17 @@ The first version meant for someone other than its author.
 - **Security: websites could read your conversations.** The window's local data server
   answered any page open in the browser. It now answers only the Nimbus window.
 - **Security: updated libraries** with known flaws, two of them critical (brotli, certifi).
+- **You set the limits, by voice:** "look but don't touch", "ask me first", and "you can
+  use my computer again". `nimbus activity` lists what it did.
+- **More control:** close a window, scroll, shortcuts, lock the PC, open a settings page,
+  say what is open, and find, move, copy, rename and undo with files by name.
+- **Security: `open_app` could run any program, script or network file** the AI named, with
+  no question. It now opens apps by name, and websites.
+- **Security: a yes was not tied to the button it was about**, and never lapsed. Now both.
+- **Security: text on a web page could prompt an action.** Anything you did not say waits.
+- **Security: it could type into terminals and password boxes** with a single command.
+- **Security: on a second drive, other Windows accounts could read your keys and memory.**
+- **Deleted files go to the Recycle Bin.** They used to be gone for good.
 - **Fixed:** a clean install could not start; three required libraries were never declared.
 - **Faster replies.** On a busy PC, about 2.7 s from your last word to the first sound,
   against 4.7 s before. It hears you during the pause, voices the first sentence while the

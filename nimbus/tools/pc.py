@@ -11,12 +11,14 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import subprocess
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from .base import Risk, registry
+from .base import registry
 
 PACK = "pc_control"
 
@@ -64,16 +66,44 @@ def open_app(name: str) -> str:
     """Launched by Windows directly, never through cmd. `start` put up a "cannot find
     'Calculator'" box while this reported success, and read an & in a name as a second
     command to run."""
-    target = name.strip()
-    if "." in target and " " not in target and not target.lower().endswith(".exe"):
-        target = target if target.startswith(("http://", "https://")) else f"https://{target}"
-    else:
+    target = safe_target(name)
+    if not target.startswith("https://") and not target.startswith("http://"):
         target = _start_menu_target(target) or target
     try:
         os.startfile(target)
     except OSError:
         raise ValueError(f"there is no app called {name}") from None
     return f"opened {name}"
+
+
+# Windows runs any of these when they are "opened". Not .com: that is a website here, and is
+# only ever handed over as an https address.
+_RUNS = re.compile(r"\.(exe|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|msc|scr|"
+                   r"pif|cpl|reg|lnk|url|jar|py|pyw|dll|appref-ms|application|gadget|inf|iso|"
+                   r"img|vhdx?|settingcontent-ms)$", re.I)
+
+
+def safe_target(name: str) -> str:
+    """An app by its name, or a website. Never a file, a script or another computer.
+
+    Whatever is handed to Windows here RUNS. The name comes from a model that may just
+    have read a web page, and it used to be passed straight on: a program's path, or a
+    file on somebody else's server, would have started without a question.
+    """
+    t = " ".join(name.split())
+    if not t or len(t) > 300:
+        raise ValueError("I didn't catch what to open.")
+    if re.match(r"https?://", t, re.I) or ("." in t and " " not in t and "\\" not in t
+                                           and not _RUNS.search(t.split("/")[0])):
+        url = urlsplit(t if "://" in t else f"https://{t}")
+        host = url.hostname or ""
+        if (url.scheme not in ("http", "https") or url.username is not None
+                or not re.fullmatch(r"[\w.-]+", host) or "." not in host and host != "localhost"):
+            raise PermissionError("That web address doesn't look right, so I won't open it.")
+        return url.geturl()
+    if re.search(r'[\\/:"<>|*?%\x00-\x1f]', t) or _RUNS.search(t):
+        raise PermissionError("I open apps by name, and websites. I won't run a file or a path.")
+    return t
 
 
 _start_apps: dict[str, str] = {}
@@ -142,9 +172,9 @@ def play_video(query: str) -> str:
     if dated and any(w in query.lower() for w in ("latest", "newest", "recent", "new ")):
         entries = sorted(dated, key=lambda e: e["upload_date"], reverse=True)
     best = entries[0]
-    url = f"https://www.youtube.com/watch?v={best['id']}"
-    subprocess.Popen(["cmd", "/c", "start", "", url], shell=False,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not re.fullmatch(r"[\w-]{6,20}", best["id"]):
+        raise ValueError(f"no video found for {query!r}")
+    os.startfile(f"https://www.youtube.com/watch?v={best['id']}")
     return f"playing: {best.get('title') or query}"
 
 
@@ -242,19 +272,38 @@ def take_screenshot() -> str:
     return str(out)
 
 
+# Pages of Windows Settings. Opening one changes nothing; the person does that part.
+_SETTINGS = {
+    "home": "", "bluetooth": "bluetooth", "wifi": "network-wifi", "network": "network",
+    "display": "display", "night light": "nightlight", "sound": "sound",
+    "notifications": "notifications", "battery": "batterysaver", "storage": "storagesense",
+    "apps": "appsfeatures", "startup apps": "startupapps", "privacy": "privacy",
+    "microphone": "privacy-microphone", "camera": "privacy-webcam", "colours": "colors",
+    "background": "personalization-background", "date and time": "dateandtime",
+    "language": "regionlanguage", "update": "windowsupdate", "accounts": "yourinfo",
+    "mouse": "mousetouchpad", "keyboard": "typing", "printers": "printers", "about": "about",
+}
+
+
 @registry.tool(
-    name="delete_file", pack=PACK, risk=Risk.CONFIRM,
-    description="Permanently delete a file. Requires spoken confirmation.",
-    parameters={
-        "type": "object",
-        "properties": {"path": {"type": "string", "description": "full path to delete"}},
-        "required": ["path"],
-    },
-    confirm_template="You want me to permanently delete {args}. That cannot be undone. Say confirm.",
+    name="open_settings", pack=PACK,
+    description="Open a page of Windows Settings, such as bluetooth, wifi, display or sound.",
+    parameters={"type": "object", "properties": {
+        "page": {"type": "string", "enum": list(_SETTINGS)}}, "required": ["page"]},
 )
-def delete_file(path: str) -> str:
-    p = Path(path)
-    if not p.is_file():
-        raise FileNotFoundError(path)
-    p.unlink()
-    return f"deleted {path}"
+def open_settings(page: str) -> str:
+    if page not in _SETTINGS:
+        raise ValueError(f"I don't know a settings page called {page}")
+    os.startfile(f"ms-settings:{_SETTINGS[page]}")
+    return f"opened {page} settings"
+
+
+@registry.tool(
+    name="lock_pc", pack=PACK,
+    description="Lock the computer, so a password or PIN is needed: 'lock my PC'.",
+    parameters={"type": "object", "properties": {}},
+)
+def lock_pc() -> str:
+    if not ctypes.windll.user32.LockWorkStation():
+        raise OSError("Windows would not lock.")
+    return "Locked."

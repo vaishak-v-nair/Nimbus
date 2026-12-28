@@ -27,6 +27,7 @@ pretends it has none.
 
 from __future__ import annotations
 
+from . import guard
 from .base import Risk, registry
 
 PACK = "pc_control"      # deliberately in the default pack: always available
@@ -63,3 +64,16 @@ def cannot_do(what: str) -> dict:
     thing = " ".join((what or "that").split())[:120]
     return {"refused": True, "what": thing,
             "say": f"I can't {thing} — I don't have a way to do that yet."}
+
+
+# Asked by the code when the person wants more given back. No model is ever offered it.
+@registry.tool(
+    name="loosen_control", pack=PACK, risk=Risk.CONFIRM, internal=True,
+    confirm_template="You want me to act on your computer more freely again? Say confirm.",
+    description="Let Nimbus do more on the computer again.",
+    parameters={"type": "object", "properties": {"mode": {"type": "string"}},
+                "required": ["mode"]},
+)
+def loosen_control(mode: str) -> str:
+    guard.set_mode(mode)
+    return guard.SAY[mode]

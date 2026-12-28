@@ -114,12 +114,29 @@ RULES: list[Rule] = [
     _rule(r"(?:take |grab |get )?a? ?screenshot|"
           r"(?:take|grab) a (?:picture|shot) of (?:my|the) screen|capture the screen",
           "take_screenshot", {}, lambda _r: "Got it."),
+
+    # ---- the window in front. "Copy that" went to a model, which chose undo. ---------
+    # Not "undo that": it could mean the typing or the file just moved.
+    _rule(r"copy|copy (?:that|this|it)", "press_shortcut", {"what": "copy"}, lambda _r: "Copied."),
+    _rule(r"paste|paste (?:that|this|it)(?: here)?", "press_shortcut", {"what": "paste"},
+          lambda _r: "Pasted."),
+    _rule(r"select (?:all|everything)", "press_shortcut", {"what": "select all"},
+          lambda _r: "Selected."),
+    _rule(r"scroll|(?:scroll|page) down(?: a (?:bit|little))?", "scroll", {"to": "down"},
+          lambda _r: "Okay."),
+    _rule(r"(?:scroll|page) (?:back )?up(?: a (?:bit|little))?", "scroll", {"to": "up"},
+          lambda _r: "Okay."),
+    _rule(r"(?:scroll|go) to the top", "scroll", {"to": "top"}, lambda _r: "Okay."),
+    _rule(r"(?:scroll|go) to the bottom", "scroll", {"to": "bottom"}, lambda _r: "Okay."),
+    _rule(r"lock (?:my |the |this )?(?:pc|computer|laptop|screen)", "lock_pc", {},
+          lambda _r: "Locked."),
 ]
 
 # The SAFE-class allowlist, checked at import. A rule is not permitted to name a tool
 # that could confirm, delete, send, or spend - regardless of what anyone types into
 # the table above. The table is data; this is the invariant.
-ALLOWED_TOOLS = {"get_time", "media_control", "set_volume", "take_screenshot"}
+ALLOWED_TOOLS = {"get_time", "media_control", "set_volume", "take_screenshot",
+                 "press_shortcut", "scroll", "lock_pc"}
 
 def match(text: str) -> Rule | None:
     """The rule for this utterance, or None - and None is the normal answer.

@@ -43,6 +43,10 @@ class Tool:
     confirm_template: str = "You want me to {name} with {args}, correct?"
     # Never offered to a model. For steps the code itself takes through the gate.
     internal: bool = False
+    # Runs BEFORE any question: turns "the budget file" into one exact file, so that what
+    # the person hears and what then happens are the same thing. Its values win over any
+    # the model sent under the same names.
+    prepare: Callable[[dict], dict] | None = None
 
     def openai_schema(self) -> dict[str, Any]:
         """The shape Groq / NIM / Ollama all expect for function calling."""
@@ -79,7 +83,8 @@ class ToolRegistry:
 
     def tool(self, *, name: str, description: str, parameters: dict,
              risk: Risk = Risk.SAFE, pack: str = "misc",
-             confirm_template: str | None = None, internal: bool = False) -> Callable:
+             confirm_template: str | None = None, internal: bool = False,
+             prepare: Callable[[dict], dict] | None = None) -> Callable:
         """Decorator form. Keeps the schema next to the code that implements it, so
         they cannot drift - the commonest way tool layers rot."""
 
@@ -88,7 +93,7 @@ class ToolRegistry:
                 name=name, description=description, parameters=parameters,
                 handler=fn, risk=risk, pack=pack,
                 confirm_template=confirm_template or Tool.confirm_template,
-                internal=internal,
+                internal=internal, prepare=prepare,
             ))
             return fn
 
