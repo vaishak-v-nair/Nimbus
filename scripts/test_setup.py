@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -209,6 +210,24 @@ check(lifecycle._running(mine, "python") == 0, "a crash leaves nothing 'running'
 print("\nThe installer")
 for f in ("install.ps1", "nimbus.cmd", "Install Nimbus.cmd"):
     check((ROOT / f).read_bytes().isascii(), f"{f} is plain ASCII, as Windows PowerShell 5.1 needs")
+if os.name == "nt":
+    # A pretend uv that only prints what it was asked, so no library is ever touched.
+    with tempfile.TemporaryDirectory(prefix="nimbus cmd ") as d:
+        app = Path(d)
+        (app / "nimbus.cmd").write_bytes((ROOT / "nimbus.cmd").read_bytes())
+        (app / "uv.cmd").write_text("@echo uv %*\n")
+
+        def asked() -> str:
+            return subprocess.run(["cmd", "/c", str(app / "nimbus.cmd"), "status"], cwd=d,
+                                  env={**os.environ, "PATH": d + os.pathsep + os.environ["PATH"]},
+                                  capture_output=True, text=True, timeout=20).stdout.strip()
+        plain = asked()
+        (app / ".venv/Lib/site-packages/trl").mkdir(parents=True)
+        training = asked()
+    check(plain.startswith("uv run") and "--no-sync" not in plain and plain.endswith("status"),
+          "from source, starting keeps the libraries matched to the code")
+    check("--no-sync" in training and training.endswith("status"),
+          "but never replaces libraries that training needs")
 told = [p.name for p in (ROOT / "README.md", ROOT / "Install Nimbus.cmd")
         if re.search(r"\|\s*(iex|Invoke-Expression)", p.read_text("utf-8"), re.I)]
 check(not told, "nobody is told to paste a command into PowerShell (Defender blocks it)")
