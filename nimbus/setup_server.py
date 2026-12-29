@@ -306,15 +306,10 @@ class Setup:
 
 def _speech():
     """The same ears and voice the assistant uses, not a second copy of them."""
-    import sys
+    from . import speech
 
-    folder = str(assets.ROOT / "scripts")
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
-    import smoke_test
-
-    smoke_test.QUIET = True
-    return smoke_test
+    speech.QUIET = True
+    return speech
 
 
 def _voice_name() -> str:

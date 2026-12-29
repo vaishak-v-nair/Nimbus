@@ -53,12 +53,12 @@ def main() -> int:
         check(True, "backend present — skipping the missing-backend path")
 
     print("\nIt slots into the voice system, and DSP stacks on top")
-    import smoke_test as st
+    from nimbus import speech as st
 
     # clone:<name> must be RECOGNISED by the loader (it will raise on use without a
     # reference, but the routing itself must exist).
     try:
-        st._load_voice("clone:ghost")
+        st.load_voice("clone:ghost")
         check(False, "no reference should have raised")
     except (FileNotFoundError, vc.NeedsSetup):
         check(True, "loader routes clone:<name> to the clone backend")

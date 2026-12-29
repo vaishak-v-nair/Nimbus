@@ -15,7 +15,22 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(os.environ["NIMBUS_FAKE_AUDIO"])
+ECHO = float(os.environ.get("NIMBUS_FAKE_ECHO", "0"))    # how loudly the mic hears the speakers
+DELAY_S = 0.334                                          # measured on a real Windows laptop
+MIC_SR = 16_000
 _said = 0
+_room: list = []                 # (when it leaves the speakers, 16 kHz samples)
+
+
+def _echo(start: float, n: int) -> np.ndarray:
+    """What of our own voice the microphone hears in the n samples from `start`."""
+    out = np.zeros(n, dtype=np.float32)
+    for t, a in list(_room)[-400:]:
+        i = round((t + DELAY_S - start) * MIC_SR)
+        if -len(a) < i < n:
+            lo, hi = max(i, 0), min(i + len(a), n)
+            out[lo:hi] += a[lo - i:hi - i]
+    return out * ECHO
 
 
 def query_devices(device=None, kind=None):
@@ -42,6 +57,9 @@ class RawInputStream:
                 f.unlink()
             now, queued = queued[:self.block], queued[self.block:]
             now = np.pad(now, (0, self.block - len(now)))
+            if ECHO:
+                now = np.clip(now + _echo(due - self.block / self.sr, self.block) * 32767,
+                              -32767, 32767).astype(np.int16)
             self.cb(now.tobytes() if self.raw else (now / 32768).astype(np.float32)[:, None],
                     self.block, None, None)
             due += self.block / self.sr
@@ -66,6 +84,39 @@ class RawInputStream:
 
 
 InputStream = RawInputStream
+
+
+class OutputStream:
+    """Speakers that take as long as the sound does, and go quiet at once on abort()."""
+
+    AHEAD_S = 0.2
+
+    def __init__(self, samplerate, **_):
+        self.sr, self.next, self.all = int(samplerate), 0.0, []
+
+    def start(self):
+        self.next = time.perf_counter()
+
+    def write(self, block):
+        a = np.asarray(block, dtype=np.float32).ravel()
+        self.all.append(a)
+        self.next = max(self.next, time.perf_counter())
+        n = round(len(a) * MIC_SR / self.sr)
+        _room.append((self.next, np.interp(np.arange(n) * self.sr / MIC_SR, np.arange(len(a)), a)))
+        self.next += len(a) / self.sr
+        time.sleep(max(0.0, self.next - time.perf_counter() - self.AHEAD_S))
+
+    def abort(self):
+        now = time.perf_counter()
+        _room[:] = [(t, a) for t, a in _room if t < now]
+
+    def stop(self):
+        time.sleep(max(0.0, self.next - time.perf_counter()))
+
+    def close(self):
+        if self.all:
+            play(np.concatenate(self.all), self.sr)
+        self.all = []
 
 
 def play(audio, samplerate, **_):

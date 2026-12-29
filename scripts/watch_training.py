@@ -42,7 +42,7 @@ def speak(text: str) -> None:
         sys.path.insert(0, str(ROOT))
         sys.path.insert(0, str(ROOT / "scripts"))
         import sounddevice as sd
-        from smoke_test import _load_voice
+        from nimbus.speech import load_voice as _load_voice
 
         render, sr = _load_voice("kokoro:bm_george")
         audio = render(text)

@@ -9,11 +9,17 @@ The first version meant for someone other than its author.
 - **Security: websites could read your conversations.** The window's local data server
   answered any page open in the browser. It now answers only the Nimbus window.
 - **Security: updated libraries** with known flaws, two of them critical (brotli, certifi).
+- **You can talk over it.** It stops, listens, and remembers only what it had said aloud. A
+  cough or a "mm-hm" pauses it, then it carries on. It never takes its own voice for a "confirm".
+- **Smaller:** old experiments and one-off scripts are gone, and the hearing and voice code moved
+  out of a test script into `nimbus/speech.py`.
 - **Fixed: a spoken "confirm" was ignored.** Speech recognition writes "Confirm." and the
   full stop made it look like a stray sound, so nothing risky could be approved by voice.
 - **Fixed: asking about your notes read raw code aloud.** It now reads the note.
 - **Privacy fix:** a note or reminder read aloud was sent to the online model with your next
   question. It now stays on the PC. Asking for your notes no longer uses a model at all.
+- **The reception demo asks one model only**, the one that has been scored for it. It asks
+  again if that model is busy, and keeps a request tucked behind a question.
 - **A second job for the same engine:** a GP reception demo, with its test results, in `demo/`.
 - **You set the limits, by voice:** "look but don't touch", "ask me first", and "you can
   use my computer again". `nimbus activity` lists what it did.

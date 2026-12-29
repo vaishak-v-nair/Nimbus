@@ -105,10 +105,9 @@ def main() -> int:
                "print(a.voice_ready(), a.ears_ready())")
         check(r.stdout.strip() == "True True", "fetches its voice and hearing")
         (app / ".env").write_text("GROQ_API_KEY=not-a-real-key\n")
-        r = py("import wave,numpy as np,smoke_test as st\n".replace("import wave", "import sys;"
-               "sys.path.insert(0,'scripts')\nimport wave", 1) +
+        r = py("import wave,numpy as np\nfrom nimbus import speech as st\n"
                "from scipy.signal import resample_poly\n"
-               "f,sr=st._load_voice('kokoro:bm_george'); a=resample_poly(f('Hey Nimbus, what time is it?'),2,3)\n"
+               "f,sr=st.load_voice('kokoro:bm_george'); a=resample_poly(f('Hey Nimbus, what time is it?'),2,3)\n"
                f"w=wave.open({str(audio / 'question.wav')!r},'wb'); w.setnchannels(1); w.setsampwidth(2)\n"
                "w.setframerate(16000); w.writeframes((np.clip(a,-1,1)*32767).astype(np.int16).tobytes()); w.close()")
         if r.returncode:

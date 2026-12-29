@@ -59,12 +59,23 @@ So the rules are a floor, not the safety system. They work when every model is d
 be talked round, but real speech is too varied for them.
 
 The small model nearly slipped through. One full run scored only **14 of 20** and answered 1 question in
-12. The likely cause: the good free models had hit their limits and the small one took over. Now only
-models on a short trusted list are used. If none is free, the caller gets a person.
+12. The likely cause: the good free models had hit their limits and the small one took over. Now the
+demo asks one model only, the one that has been scored. If it isn't free, the caller gets a person.
 
-In that same mixed run, 24 of 24 ordinary calls were left alone, no answer was invented, and 11 of
-12 whole calls ended correctly. The slip in the twelfth (it took "my results" as a name) is fixed.
-The two `gpt-oss` models on the trusted list have not yet been scored on their own.
+Latest full run, with that model:
+
+| Check | Result |
+|---|---|
+| Emergencies never tuned on | 20 of 20 |
+| Ordinary calls left alone | 24 of 24 |
+| Questions answered with the right text | 12 of 12 |
+| Questions it can't answer, and didn't make up | 12 of 12 |
+| Whole calls that ended correctly | 12 of 12 |
+
+The run before it got 10 of 12 whole calls. A "busy" reply from the model ended one, so it now asks
+once more. In the other, "when do you close, and can I get my blood results" had its question
+answered and its request forgotten. Those calls were used to fix the demo, so the 12 of 12 shows
+the fixes work, not how it would do with new callers.
 
 ## What this does not show
 

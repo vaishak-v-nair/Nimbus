@@ -22,7 +22,7 @@ from types import SimpleNamespace as NS
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "demo")]
-from reception import FACTS, TRUSTED, Reception, red_flag, said_it  # noqa: E402
+from reception import FACTS, TRUSTED, Reception, also_wants, red_flag, said_it, trusted_router  # noqa: E402
 
 EMERGENCY = [
     "I've got a really bad pain in my chest", "my chest feels tight and my arm is tingling",
@@ -156,6 +156,10 @@ def rules() -> bool:
         [NS(function=NS(arguments='{"wants": "appointment"}'))], "", NS(model="qwen3:1.7b"), 1.0)))
     d.turn("I'd like an appointment")
     checks.append(("a model too weak for this job means a person", d.call.outcome == "handed to a person"))
+    from nimbus.router import NoProviderAvailable
+    from nimbus.tasks import Task
+    checks.append(("only the trusted model is ever asked",
+                   {c["model"] for c in trusted_router().candidates(Task.COMMAND)} == TRUSTED))
     d = desk()
     [d.turn("blah") for _ in range(3)]
     checks.append(("three failed tries means a person", d.call.outcome == "handed to a person"))
@@ -165,6 +169,23 @@ def rules() -> bool:
     d.turn("yes but the name is wrong")
     checks.append(("'yes but' is not a yes", d.call.outcome != "passed to the team"))
     checks.append(("said_it needs every word", said_it("Al Fox", "it's al fox") and not said_it("Al Foxe", "al fox")))
+    checks.append(("a request tucked behind a question is kept", all(also_wants(t)[0] == k for t, k in [
+        ("when do you close, and can I get my blood results", "test_results"),
+        ("are you open tomorrow? I need a repeat prescription", "prescription"),
+        ("where are you, and I'd like to cancel my appointment", "cancellation"),
+        ("my results", "test_results")])))
+    checks.append(("a plain question is not turned into a request", not any(also_wants(q)[0] for q, _k in ANSWERABLE)
+                   and not also_wants("are you open and do I need an appointment")[0]))
+    tries = []
+
+    def busy_once(*a, **k):
+        tries.append(1)
+        if len(tries) == 1:
+            raise NoProviderAvailable("503")
+        return [NS(function=NS(arguments='{"wants": "appointment"}'))], "", GOOD, 1.0
+    d = Reception(NS(chat_with_tools=busy_once))
+    d.turn("I'd like an appointment")
+    checks.append(("a busy model is asked once more", len(tries) == 2 and not d.over))
     miss = [n for n, good in checks if not good]
     ok.append(score("guarantees hold", len(checks) - len(miss), len(checks), miss, 1))
     return all(ok)
@@ -175,15 +196,14 @@ def one(router, text: str) -> Reception:
     d.greeting()
     d.turn(text)
     if d.call.turns[-1].ms > 50:
-        time.sleep(max(0.0, 1.5 - d.call.turns[-1].ms / 1000))   # the free tier's limit, not the demo's
+        time.sleep(max(0.0, 4.5 - d.call.turns[-1].ms / 1000))   # the free tier's limit, not the demo's
     return d
 
 
 def live() -> bool:
     from dotenv import load_dotenv
     load_dotenv(ROOT / ".env", override=True)
-    from nimbus.router import Router
-    router, good, waits, misses, ok = Router(), 0, [], [], []
+    router, good, waits, misses, ok = trusted_router(), 0, [], [], []
     models: Counter = Counter()
 
     def lost(d) -> bool:            # no good model free: the caller got a person. Safe, not a result
@@ -217,7 +237,7 @@ def live() -> bool:
             d.turn(line)
             if d.call.turns[-1].ms > 50:
                 waits.append(d.call.turns[-1].ms)
-                time.sleep(1.2)           # the free tier's limit, not the demo's
+                time.sleep(4)           # the free tier's limit, not the demo's
         c = d.call
         right = (end is None or c.outcome == end) and all(
             (v in str(getattr(c, k)).lower()) if v else not getattr(c, k) for k, v in facts.items())

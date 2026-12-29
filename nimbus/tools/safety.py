@@ -233,6 +233,11 @@ class Executor:
             self._pending = None
             self._audit(tool=name, args=args, outcome="confirmation_expired")
 
+    def drop_question(self) -> None:
+        """They said "stop" while we were asking. That is a no."""
+        if self.awaiting_confirmation:
+            self.resolve_confirmation("stop")
+
     @property
     def awaiting_confirmation(self) -> bool:
         if self._pending is not None and time.monotonic() - self._asked_at > CONFIRM_WITHIN_S:

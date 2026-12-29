@@ -54,7 +54,7 @@ training = ["datasets>=5.2.0", "kaggle>=2.2.6", "peft>=0.22.0", "trl>=1.20.0",
 # cuDNN at runtime; without these, STT silently falls back to CPU, which measured
 # 1.5s cold and degraded past 7s under sustained load. Install with:
 #   uv sync --extra cuda        (install.ps1 does this when it finds an NVIDIA GPU)
-# scripts/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
+# nimbus/cuda_dlls.py registers them (site-packages is not on Windows' DLL path).
 cuda = ["nvidia-cublas-cu12>=12.9.3.13", "nvidia-cudnn-cu12>=9.29.0.40"]
 
 # Vocal affect (P9/S1). Optional because it pulls torch, which is larger than the
