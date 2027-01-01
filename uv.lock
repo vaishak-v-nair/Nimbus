@@ -505,16 +505,16 @@ wheels = [
 
 [[package]]
 name = "ddgs"
-version = "9.16.1"
+version = "9.16.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "lxml" },
     { name = "primp" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/c4/165b9b1581813063847349421c014a8ccc346222a58b3233ba168bf257c1/ddgs-9.16.1.tar.gz", hash = "sha256:0cde5682e5801b838915bcb1d12ade8f2e1ec11763b88d0035a1faa0662b517a", size = 38033, upload-time = "2026-10-23T21:16:42.709Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c3/73/6d0875b45a65a55ce276bbd31e8a4a23e4165fa1f9934f1e95030b7a6ff4/ddgs-9.16.3.tar.gz", hash = "sha256:45d4c8704c6e9f138de359243f22845fb1c146c5a23f6e5701e3a9fd98457c1e", size = 38533, upload-time = "2026-12-29T02:32:24.109Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/5f/9388344fe821102459a73d2d49ab5e6769b3bab3f17ecf79fb1f736cf1d6/ddgs-9.16.1-py3-none-any.whl", hash = "sha256:9ac0b3c19d865a9bfbf7bc7cc8090bd43d1e7adfb083a017bbece360a22e21b6", size = 47695, upload-time = "2026-10-23T21:16:41.413Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/49/6b1d098bee73a3489deb4dfff4dee8dacd38b0c887679d0825b8fe434230/ddgs-9.16.3-py3-none-any.whl", hash = "sha256:b3dba38c508da982f90e2a071a7bac3287e5fd703e70a5c87a45d6081b3e5912", size = 47942, upload-time = "2026-12-29T02:32:23.106Z" },
 ]
 
 [[package]]
@@ -669,7 +669,7 @@ wheels = [
 
 [[package]]
 name = "funasr"
-version = "1.4.30"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "huggingface-hub" },
@@ -702,9 +702,9 @@ dependencies = [
     { name = "umap-learn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4f/d5/720ff58175073da5c84b7891da3b67eda1f8291125761d49d011b20c2a2e/funasr-1.4.30.tar.gz", hash = "sha256:6fe817bad17e1fe1226a2e60e6285bc549452a8d1540ff6e1b2159cd2dfbcd54", size = 1196898, upload-time = "2026-12-21T03:29:15.005Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/35/d4/8a6d1883c7e997d83840d31130f9c7d3c5db5bc274c32075fb57ff98a1d2/funasr-1.5.0.tar.gz", hash = "sha256:ddbe89dd1950ec8bd0df6c86545436c07f6fb9c3f02f8063c4b7a7ca42fedd53", size = 1249738, upload-time = "2026-12-27T14:23:30.447Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9f/34/e35501e85699f80331f48bba30196d189787970eb798f58d93415fe2b33d/funasr-1.4.30-py3-none-any.whl", hash = "sha256:fdf2ab3c6c0e63fead5def2f555894894e34576ba739e6292265f598d959f53f", size = 1040926, upload-time = "2026-12-21T03:29:13.107Z" },
+    { url = "https://files.pythonhosted.org/packages/81/07/f8d04090729caca5deaacfea9272addb896ed9c739aec7997d6085bd4aa6/funasr-1.5.0-py3-none-any.whl", hash = "sha256:a86f089734f84a011fad2cbb8be08f51f63fd829857faee66e8542ecd9a86b06", size = 1050748, upload-time = "2026-12-27T14:23:20.064Z" },
 ]
 
 [[package]]
@@ -1177,7 +1177,7 @@ wheels = [
 
 [[package]]
 name = "kokoro-onnx"
-version = "0.6.1"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "espeakng-loader" },
@@ -1186,9 +1186,9 @@ dependencies = [
     { name = "onnxruntime" },
     { name = "phonemizer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6b/ef/b58dedba0a1417f16352352787fbcfcbaa0b907e284c2ea3ebaf5541109a/kokoro_onnx-0.6.1.tar.gz", hash = "sha256:7bbdb66dd53775f71088a99999a9aefdad240740daf54cb09410d8bb1e294e35", size = 69799, upload-time = "2026-08-19T00:40:37.021Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/08/d5/edd5e57e98011cc5d50bdbd2fe02333c72809e477e9ce92157f3cbb441f6/kokoro_onnx-0.7.0.tar.gz", hash = "sha256:4f9115df480b9c7faff2d30677e9e245aff112f01884597e6fd985ae135c5231", size = 91242, upload-time = "2026-12-26T02:42:49.386Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/e1/a27e5a70a525a5ee1fd5357596f07b724d02ff317f134e86cb6e3d9db968/kokoro_onnx-0.6.1-py3-none-any.whl", hash = "sha256:50c8de4950d601df41428ee5462a48c8a78bef441bf671f2492e070ef44d8a32", size = 26084, upload-time = "2026-08-19T00:40:35.746Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/a0/fc3306423bdca6d0fecafe849e59a757f521b575eda5ed53c6f59f12c2e7/kokoro_onnx-0.7.0-py3-none-any.whl", hash = "sha256:59ccb1cb2dab49eb03865b1b19c1a30a27fc9151c376942caff0929b0b26ec0e", size = 27391, upload-time = "2026-12-26T02:42:48.103Z" },
 ]
 
 [[package]]
@@ -1796,13 +1796,13 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'training'", specifier = ">=1.16.0" },
     { name = "bitsandbytes", marker = "extra == 'training'", specifier = ">=0.51.0" },
     { name = "datasets", marker = "extra == 'training'", specifier = ">=5.2.0" },
-    { name = "ddgs", specifier = ">=9.16.1" },
+    { name = "ddgs", specifier = ">=9.16.3" },
     { name = "faster-whisper", specifier = ">=1.0" },
-    { name = "funasr", marker = "extra == 'affect'", specifier = ">=1.4.30" },
+    { name = "funasr", marker = "extra == 'affect'", specifier = ">=1.5.0" },
     { name = "h2", specifier = ">=4.4.1" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "kaggle", marker = "extra == 'training'", specifier = ">=2.2.6" },
-    { name = "kokoro-onnx", specifier = ">=0.4" },
+    { name = "kokoro-onnx", specifier = ">=0.7.0" },
     { name = "livekit-agents", extras = ["silero", "turn-detector"], marker = "extra == 'livekit'", specifier = ">=1.9.7" },
     { name = "mcp", specifier = ">=2.0" },
     { name = "modelscope", marker = "extra == 'affect'", specifier = ">=1.40.3" },
@@ -1813,9 +1813,9 @@ requires-dist = [
     { name = "openai", specifier = ">=1.40" },
     { name = "peft", marker = "extra == 'training'", specifier = ">=0.22.0" },
     { name = "pillow", specifier = ">=10" },
-    { name = "piper-tts", specifier = ">=1.9.2" },
+    { name = "piper-tts", specifier = ">=1.9.3" },
     { name = "pyarrow", marker = "extra == 'training'", specifier = ">=27.0.0" },
-    { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "python-dotenv", specifier = ">=1.2.5" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "rich", specifier = ">=13.7" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
@@ -1825,7 +1825,7 @@ requires-dist = [
     { name = "torch", marker = "extra == 'affect'", specifier = ">=2.16.0" },
     { name = "torchaudio", marker = "extra == 'affect'", specifier = ">=2.11.1" },
     { name = "transformers", marker = "extra == 'affect'", specifier = ">=5.27.1" },
-    { name = "trl", marker = "extra == 'training'", specifier = ">=1.20.0" },
+    { name = "trl", marker = "extra == 'training'", specifier = ">=1.21.0" },
     { name = "uiautomation", marker = "sys_platform == 'win32'", specifier = ">=2.0.20" },
     { name = "webrtcvad-wheels", specifier = ">=2.0.14" },
     { name = "yt-dlp", specifier = ">=2026.12.12" },
@@ -2436,19 +2436,19 @@ wheels = [
 
 [[package]]
 name = "piper-tts"
-version = "1.9.2"
+version = "1.9.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "onnxruntime" },
     { name = "pathvalidate" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/00/f2/633a801ee423c0d8c37f7e18ef9499c1b4fd86bd17e67bcfd4c4801a69e4/piper_tts-1.9.2.tar.gz", hash = "sha256:cc3504e9e0d2e38e24526830a665a62b50e9e428787f0bf8aecde59f3243593e", size = 24986424, upload-time = "2026-12-15T20:33:22.698Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/6b/47f2ec511db55c47905481a57e4c299d259bb12aa52061adc0cc5201f8f2/piper_tts-1.9.3.tar.gz", hash = "sha256:f058bbda4dcba0ef028ca924208e5405cde32c96b44fe3b29ba06026a28dd4ba", size = 24993928, upload-time = "2026-12-28T20:30:04.286Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9b/cf/d2d40e678212a58ec6af3f0e5b3501b32bb424592857c4600610a102f1fc/piper_tts-1.9.2-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:98c8ce8d8c528079d54b11b461c18efe9ec8b74681a022cdae4dafa650464fae", size = 34790544, upload-time = "2026-12-15T20:33:02.989Z" },
-    { url = "https://files.pythonhosted.org/packages/f7/ba/7fb6260d4ec651c83ed95790ee8e1315d71db6293abde0ddadea00be6448/piper_tts-1.9.2-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:447eb299213b9629ca89f453934ae73f7044693332ac7e3a353a4207974d5b55", size = 34798340, upload-time = "2026-12-15T20:33:06.681Z" },
-    { url = "https://files.pythonhosted.org/packages/27/b7/0a071d42471e7bcda79338d5277fe7a7bbb1bd3d47f5df5e4b2a471274e3/piper_tts-1.9.2-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:1105913940446b371c4561a2ddbb06b13aacacaa60cffb1301a2ac982780545e", size = 34810297, upload-time = "2026-12-15T20:33:10.44Z" },
-    { url = "https://files.pythonhosted.org/packages/3d/45/fc821cfc3d380a754f7056aebbaf89d3b836130466842d29870e347c8dd3/piper_tts-1.9.2-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d6a62533362dc536efba5a71723a53c12676466904bea0ffe0d9e731b2e212a5", size = 34809967, upload-time = "2026-12-15T20:33:15.122Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/22/61932d4cc8cd39fe970a7ede457e32babee43bbc2b0ace51e235456ddb57/piper_tts-1.9.2-cp39-abi3-win_amd64.whl", hash = "sha256:0c89e953a9a8dd43fbac1137774607a6d8dc41364575c8ac743e17f5b1ff526c", size = 34802488, upload-time = "2026-12-15T20:33:19.355Z" },
+    { url = "https://files.pythonhosted.org/packages/e8/1a/66d95bd0cf8b7ae5bbc89ba538c03583021b6ed06c3a458fdf291fb87b12/piper_tts-1.9.3-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:6d513cd25408d510900cecc6341c7ee9ce0d8fac6df25714ba265267b5d546c8", size = 34793074, upload-time = "2026-12-28T20:29:49.613Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/53/d6566fd0ee6785ee499dc1987dace709b37673ac29a604a28be1dacd2ac7/piper_tts-1.9.3-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:8b45d4c01c5e1489333de5a980e3083015aac380b6b1025083fb032baa195df3", size = 34800870, upload-time = "2026-12-28T20:29:52.762Z" },
+    { url = "https://files.pythonhosted.org/packages/72/54/b60982f9899e73e26a7525276ab134a445386efc9ab0d6e8809c48d70337/piper_tts-1.9.3-cp39-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4081591d23ca56b4d70be43216dc1541d32cad3dd13ef6b38f1bba7b23ef65df", size = 34812832, upload-time = "2026-12-28T20:29:55.715Z" },
+    { url = "https://files.pythonhosted.org/packages/52/a0/4c6cbb48f649325f6085671316030e9cf359f21a8d57956735169aa00bc8/piper_tts-1.9.3-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f84d62c0135feead44764c4c01c4c16c6808dff6494318f77002213ed72d6002", size = 34812500, upload-time = "2026-12-28T20:29:58.537Z" },
+    { url = "https://files.pythonhosted.org/packages/3e/01/8554117faaccb410c6010df0ab1f5e4ed0d754b1127a6d531b80cdfbb855/piper_tts-1.9.3-cp39-abi3-win_amd64.whl", hash = "sha256:afa19c21053251dfbcacf803b8ec56c34c905a25b75b65e7a5216ac6d711bf7c", size = 34805038, upload-time = "2026-12-28T20:30:01.392Z" },
 ]
 
 [[package]]
@@ -2756,11 +2756,11 @@ wheels = [
 
 [[package]]
 name = "python-dotenv"
-version = "1.2.4"
+version = "1.2.5"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/74/26/2fbeedb218a787a5eea551c7532cac4e009f83d689dd2faa0d0353473f86/python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0", size = 60824, upload-time = "2026-10-01T05:36:10Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/6c/4ad2b1fd498588b670e69dede1e18e9e12674789105b7bf0e373abbd06f2/python_dotenv-1.2.5.tar.gz", hash = "sha256:1167a9181eac99aaee333b23145ef2c9c4f616bb079738aa7f4ccd2bbcaac245", size = 73214, upload-time = "2026-12-26T03:55:13.294Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/d1/38f3a3405989a89ac18390803e70c6ad7c7760da4f9b83cbeca0c44a0c72/python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc", size = 23266, upload-time = "2026-10-01T05:36:08.633Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/a4/fcf237989bf55cbec89815d0520bc804748ff216537b905b8bc1efa902b6/python_dotenv-1.2.5-py3-none-any.whl", hash = "sha256:073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300", size = 25450, upload-time = "2026-12-26T03:55:11.797Z" },
 ]
 
 [[package]]
@@ -3474,7 +3474,7 @@ wheels = [
 
 [[package]]
 name = "trl"
-version = "1.20.0"
+version = "1.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "accelerate" },
@@ -3491,9 +3491,9 @@ dependencies = [
     { name = "torch" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f1/96/4805fbea9928d8af77c7441a0fa7d111914d99d3ed12310611addd9c38f7/trl-1.20.0.tar.gz", hash = "sha256:23190edfc9c809e9c499183f6dd9b1c9eb3ec57c9716550422c682ac75c42ebc", size = 912144, upload-time = "2026-12-09T12:34:45.756Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/57/4207b1b034d0d7f289055760c18c19f53610dd4977e404529b15c8db5744/trl-1.21.0.tar.gz", hash = "sha256:3608f1ae2b389bf8a772b65ae3c570ca0f55d471a9a0dc5f89395ed8caf70b66", size = 915488, upload-time = "2026-12-29T06:47:05.81Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/06/af08ce0de9a9ed0a5dbce3c1a5832d3f58d427dafacf6da1cb6a036a9ec0/trl-1.20.0-py3-none-any.whl", hash = "sha256:c9ea686d4376dde9b3d69794d6e587831aa7df471316d52fd09c6ae5720c6f81", size = 1282017, upload-time = "2026-12-09T12:34:44.358Z" },
+    { url = "https://files.pythonhosted.org/packages/66/2a/4978bab7660dba493e2fd454fc1b26bba2025f129a3b008fc5e3c735e5f0/trl-1.21.0-py3-none-any.whl", hash = "sha256:d95ff2facf327dd99c65236f0584d0ce0cf421c4a95a7378421f5ddcc318b615", size = 1305111, upload-time = "2026-12-29T06:47:04.576Z" },
 ]
 
 [[package]]
