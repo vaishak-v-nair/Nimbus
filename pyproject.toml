@@ -10,12 +10,12 @@ dependencies = [
     "numpy>=1.26",
     "faster-whisper>=1.0",
     "openai>=1.40",
-    "python-dotenv>=1.2.4",
+    "python-dotenv>=1.2.5",
     "rich>=13.7",
-    "piper-tts>=1.9.2",
+    "piper-tts>=1.9.3",
     "pyyaml>=6.0.5",
     "httpx>=0.29.0",
-    "ddgs>=9.16.1",
+    "ddgs>=9.16.3",
     # Transitive via httpx, pinned to a security floor: CVE-2026-71554 in h2 4.4.0.
     # A transitive dependency is still ours - nobody attacking this cares which line
     # of the lock file invited the library in.
@@ -37,7 +37,7 @@ dependencies = [
     "setuptools<85",
     # The default persona voice is Kokoro, and it was not declared - a fresh venv
     # silently fell back to Piper. MIT; the model files live in models/.
-    "kokoro-onnx>=0.4",
+    "kokoro-onnx>=0.7.0",
     "onnxruntime>=1.32.0",
     # The skills bridge (nimbus/skills_bridge.py): any MCP server's tools, gated.
     "mcp>=2.0",
@@ -47,7 +47,7 @@ dependencies = [
 # Fine-tuning the local model (docs/TRAINING.md). Pulls torch, which on its own is
 # bigger than all of Nimbus, so nobody who only wants to talk to it pays for it.
 #   uv sync --extra training
-training = ["datasets>=5.2.0", "kaggle>=2.2.6", "peft>=0.22.0", "trl>=1.20.0",
+training = ["datasets>=5.2.0", "kaggle>=2.2.6", "peft>=0.22.0", "trl>=1.21.0",
             "bitsandbytes>=0.51.0", "accelerate>=1.16.0", "pyarrow>=27.0.0"]
 
 # Windows + NVIDIA only. ctranslate2 (faster-whisper's backend) links cuBLAS and
@@ -71,7 +71,7 @@ cuda = ["nvidia-cublas-cu12>=12.9.3.13", "nvidia-cudnn-cu12>=9.29.0.40"]
 # The venv here runs 3.11 and resolved to 5.14.1, so this machine was never exposed.
 # Anyone installing on 3.12 would have been, silently - found by trivy, not by anything
 # failing. Caught before the repo went public rather than after.
-affect = ["funasr>=1.4.30", "modelscope>=1.40.3", "torch>=2.16.0", "torchaudio>=2.11.1",
+affect = ["funasr>=1.5.0", "modelscope>=1.40.3", "torch>=2.16.0", "torchaudio>=2.11.1",
           "transformers>=5.27.1"]
 
 # LiveKit Agents (nimbus_livekit.py): semantic end-of-turn detection and phone/browser
